@@ -57,6 +57,10 @@ APIキーは Claude Console（platform.claude.com）の API Keys で作る。Con
 - `app/utils/adjustments.ts` 各調整の名前・範囲と、変更点の計算
 - `app/utils/history.ts` 取り消し・やり直し
 - `app/utils/geometry.ts` 回転・傾き補正・切り抜き、カメラ推奨の切り抜き範囲
+- `app/utils/library.ts` 写真ごとの調整の保存形式とプリセット
+- `app/utils/storage.ts` 端末内（IndexedDB）への保存
+- `app/utils/batch.ts` 一括書き出し
+- `app/composables/useLibrary.ts` 複数枚の一覧・自動保存・コピーと貼り付け
 - `app/utils/histogram.ts` ヒストグラム
 - `app/composables/useDevelop.ts` 状態管理
 - `app/components/PhotoStage.vue` プレビューと前後比較（分割・並べる）
@@ -70,3 +74,5 @@ APIキーは Claude Console（platform.claude.com）の API Keys で作る。Con
 | `\`（JISは `¥`）を押している間 | 調整前を表示 |
 | スライダーをダブルクリック、値をクリック | その項目を元に戻す |
 | Z、写真をダブルクリック | 等倍表示（ドラッグか矢印キーで動かす、Escで戻る） |
+| J | 白飛びを赤、黒つぶれを青で示す |
+| Alt + ← / → | 前・次の写真へ |

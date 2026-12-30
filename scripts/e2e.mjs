@@ -85,6 +85,12 @@ try {
   await page.getByRole('img', { name: /（等倍）/ }).waitFor({ timeout: 60_000 })
   await page.waitForTimeout(300)
   await page.screenshot({ path: `${out}/zoom.png` })
+  // シャープは等倍で確かめる
+  await page.getByText('シャープ', { exact: true }).click()
+  await page.getByRole('slider', { name: 'シャープの量' }).fill('80')
+  await page.getByRole('slider', { name: 'シャープのマスク' }).fill('30')
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: `${out}/zoom-sharpen.png` })
   await page.keyboard.press('Escape')
   await page.getByRole('tab', { name: '切り抜き' }).click()
   await page.getByRole('button', { name: /右に90°/ }).click()
@@ -98,6 +104,19 @@ try {
   await page.getByRole('tab', { name: '切り抜き' }).click()
   await page.getByRole('button', { name: '向きと切り抜きを元に戻す' }).click()
   await page.getByRole('tab', { name: '調整' }).click()
+
+  // 白飛び・黒つぶれの表示、コピーと貼り付け、プリセット
+  await page.keyboard.press('j')
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `${out}/clipping.png` })
+  await page.keyboard.press('j')
+  await page.getByRole('button', { name: '調整をコピー' }).click()
+  await page.getByRole('button', { name: 'この写真に貼り付け' }).click()
+  await page.getByLabel('プリセットの名前').fill('e2e')
+  await page.getByRole('button', { name: '今の調整を保存' }).click()
+  await page.getByLabel('プリセット', { exact: true }).selectOption('e2e')
+  await page.getByRole('button', { name: '当てる' }).click()
+  await page.getByRole('button', { name: /プリセット「e2e」を消す/ }).click()
   for (const [label, value] of [['ハイライト', -80], ['シャドウ', 60], ['色温度', 40], ['彩度', 20]]) {
     await page.getByRole('slider', { name: label }).fill(String(value))
   }
