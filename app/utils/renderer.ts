@@ -1,7 +1,8 @@
 import {
-  COLOR_BANDS, LUT_MAX_EV, LUT_MIN_EV, LUT_SIZE, bandAmounts, buildToneLut, channelGains,
+  COLOR_BANDS, LUT_MAX_EV, LUT_MIN_EV, LUT_SIZE, MIDDLE_GRAY, bandAmounts, buildToneLut, channelGains,
   type DevelopSettings, type LinearImage,
 } from './develop'
+import type { PhotoMaps } from './natural'
 
 const VERTEX = `#version 300 es
 void main() {
@@ -10,6 +11,69 @@ void main() {
 }`
 
 const glslVec3 = (values: readonly number[]) => `vec3(${values.map(v => v.toFixed(1)).join(', ')})`
+
+// ノイズ除去が見る範囲(画素)。書き出しのタイルはこの分だけ広く読み、継ぎ目を出さない
+const DENOISE_REACH = 4
+
+/**
+ * ノイズ除去。まわり7×7画素のうち、模様の似た画素だけを平均する(non-local means の小さな版)。
+ * 明るさの平方根で比べ、ノイズの大きさを暗部と明部で揃える。
+ */
+const DENOISE = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+
+uniform usampler2D uImage;
+uniform ivec2 uSize;
+uniform float uNoise;
+uniform float uAmount;
+out uvec4 outColor;
+
+// x: 明るさ、yz: 色の偏り
+vec3 read(ivec2 p) {
+  vec3 c = sqrt(vec3(texelFetch(uImage, clamp(p, ivec2(0), uSize - 1), 0).rgb) / 65535.0);
+  return vec3(dot(c, vec3(0.25, 0.5, 0.25)), c.r - c.g, c.b - c.g);
+}
+
+const ivec2 PATCH[5] = ivec2[5](ivec2(0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  vec3 here[5];
+  for (int k = 0; k < 5; k++) here[k] = read(at + PATCH[k]);
+  float variance = uNoise * uNoise;
+  float sumY = 0.0;
+  float weightY = 0.0;
+  vec2 sumC = vec2(0.0);
+  float weightC = 0.0;
+  for (int y = -3; y <= 3; y++) {
+    for (int x = -3; x <= 3; x++) {
+      ivec2 p = at + ivec2(x, y);
+      vec3 there = read(p);
+      float d = 0.0;
+      for (int k = 0; k < 5; k++) {
+        float gap = here[k].x - (k == 0 ? there.x : read(p + PATCH[k]).x);
+        d += gap * gap;
+      }
+      // ノイズだけで生じる差(分散の2倍)を引き、残りを模様の違いとみなす
+      float excess = max(d / 5.0 - 2.0 * variance, 0.0) / variance;
+      vec2 tint = there.yz - here[0].yz;
+      float wy = exp(-excess / 1.5);
+      float wc = exp(-excess / 6.0 - dot(tint, tint) / (60.0 * variance));
+      sumY += there.x * wy;
+      weightY += wy;
+      sumC += there.yz * wc;
+      weightC += wc;
+    }
+  }
+  // 明るさのざらつきは少し残し、のっぺりさせない。色のざらつきは残さない
+  float luma = mix(here[0].x, sumY / weightY, uAmount * 0.85);
+  vec2 chroma = mix(here[0].yz, sumC / weightC, min(uAmount * 1.5, 1.0));
+  float g = luma - 0.25 * (chroma.x + chroma.y);
+  vec3 c = max(vec3(g + chroma.x, g, g + chroma.y), 0.0);
+  outColor = uvec4(min(c * c, 1.0) * 65535.0 + 0.5, 65535u);
+}`
 
 const FRAGMENT = `#version 300 es
 precision highp float;
@@ -24,6 +88,16 @@ uniform vec3 uGain;
 uniform float uSaturation;
 uniform vec3 uBandSaturation;
 uniform vec3 uBandLuminance;
+uniform sampler2D uSky;
+uniform vec2 uSkyAmount;
+uniform ivec2 uOffset;
+uniform vec2 uImageSize;
+uniform ivec2 uInner;
+uniform sampler2D uLocal;
+uniform float uBalance;
+uniform float uBaseEv;
+uniform float uDehaze;
+uniform vec3 uAir;
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2627, 0.6780, 0.0593);
@@ -52,14 +126,50 @@ vec3 bandWeights(vec3 c) {
   return inside * smoothstep(0.08, 0.3, range / high);
 }
 
+// 画素がどれだけ空か。sky は近くの空の [log2輝度, log2(R/G), log2(B/G), 範囲]
+float skyWeight(vec3 c, vec4 sky) {
+  c = max(c, 1e-5);
+  float ev = log2(dot(c, LUMA)) - sky.x;
+  // 空より赤い・緑っぽい画素は手前の物。雲は青みが薄いが空より明るいので、明るい分だけ許す
+  float off = max(log2(c.r / c.g) - sky.y, sky.z - log2(c.b / c.g)) - clamp(ev, 0.0, 0.6);
+  return smoothstep(0.1, 0.7, sky.w) * smoothstep(-0.6, -0.25, ev) * (1.0 - smoothstep(0.3, 0.7, off));
+}
+
 void main() {
   ivec2 at = ivec2(int(gl_FragCoord.x), uHeight - 1 - int(gl_FragCoord.y));
-  vec3 c = vec3(texelFetch(uImage, at, 0).rgb) / 65535.0 * uGain;
+  vec2 place = (vec2(at + uOffset) + 0.5) / uImageSize;
+  vec3 c = vec3(texelFetch(uImage, at + uInner, 0).rgb) / 65535.0;
+  vec4 sky = vec4(0.0);
+  float inSky = 0.0;
+  if (uSkyAmount != vec2(0.0)) {
+    sky = textureLod(uSky, place, 0.0);
+    inSky = skyWeight(c, sky);
+  }
+  if (uBalance > 0.0 || uDehaze > 0.0) {
+    vec4 local = textureLod(uLocal, place, 0.0);
+    float ev = log2(max(dot(c, LUMA), 1e-5));
+    float around = exp2(local.x * ev + local.y);
+    // 見えている色 = 元の色 × 透け具合 + かすみの色 × 残り。これを元の色について解く
+    float through = 1.0 - uDehaze * clamp(local.z * ev + local.w, 0.0, 1.0);
+    c = max((c - uAir) / through + uAir, c * 0.1);
+    float airLuma = dot(uAir, LUMA);
+    around = max((around - airLuma) / through + airLuma, around * 0.1);
+    // まわりが暗い場所は持ち上げ、明るい場所は控えめに抑える。画素どうしの差は変えないので、部分ごとのメリハリは残る
+    float away = -(log2(around) + uBaseEv);
+    c *= exp2(uBalance * (away > 0.0 ? 2.2 * tanh(away * 0.6 / 2.2) : 1.2 * tanh(away * 0.45 / 1.2)));
+  }
+  c *= uGain;
   c *= tone(dot(c, LUMA)).r;
   c = mix(vec3(dot(c, LUMA)), c, uSaturation);
   c = REC2020_TO_SRGB * c;
   vec3 band = bandWeights(c);
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.0 + dot(band, uBandSaturation)) * exp2(dot(band, uBandLuminance));
+  if (inSky > 0.0) {
+    c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.0 + uSkyAmount.x * inSky);
+    // 白っぽい空は鮮やかさを上げても青くならないので、薄い青を足す
+    float pale = 1.0 - smoothstep(0.1, 0.4, sky.z);
+    c *= exp2(inSky * (max(uSkyAmount.x, 0.0) * pale * vec3(-1.0, -0.4, 0.0) + uSkyAmount.y));
+  }
   outColor = vec4(tone(c.r).g, tone(c.g).g, tone(c.b).g, 1.0);
 }`
 
@@ -80,53 +190,133 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false })
   if (!gl) throw new Error('このブラウザはWebGL2に対応していません')
 
-  const program = gl.createProgram()
-  gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX))
-  gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT))
-  gl.linkProgram(program)
+  const createProgram = (fragment: string) => {
+    const created = gl.createProgram()
+    gl.attachShader(created, compile(gl, gl.VERTEX_SHADER, VERTEX))
+    gl.attachShader(created, compile(gl, gl.FRAGMENT_SHADER, fragment))
+    gl.linkProgram(created)
+    return created
+  }
+  const program = createProgram(FRAGMENT)
+  const denoiseProgram = createProgram(DENOISE)
   gl.useProgram(program)
   gl.bindVertexArray(gl.createVertexArray())
 
   const createTexture = (unit: number) => {
     gl.activeTexture(gl.TEXTURE0 + unit)
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
+    const texture = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, texture)
     for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) {
       gl.texParameteri(gl.TEXTURE_2D, name, gl.NEAREST)
     }
     for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) {
       gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE)
     }
+    return texture
   }
   createTexture(0)
   createTexture(1)
+  for (const unit of [2, 3]) {
+    createTexture(unit)
+    for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.LINEAR)
+  }
+  const cleaned = createTexture(4)
+  const framebuffer = gl.createFramebuffer()
 
   const uniform = (name: string) => gl.getUniformLocation(program, name)
   gl.uniform1i(uniform('uImage'), 0)
   gl.uniform1i(uniform('uTone'), 1)
+  gl.uniform1i(uniform('uSky'), 2)
+  gl.uniform1i(uniform('uLocal'), 3)
+  const uImage = uniform('uImage')
+  const uInner = uniform('uInner')
+  const uBalance = uniform('uBalance')
+  const uBaseEv = uniform('uBaseEv')
+  const uDehaze = uniform('uDehaze')
+  const uAir = uniform('uAir')
   const uHeight = uniform('uHeight')
   const uGain = uniform('uGain')
   const uSaturation = uniform('uSaturation')
   const uBandSaturation = uniform('uBandSaturation')
   const uBandLuminance = uniform('uBandLuminance')
+  const uSkyAmount = uniform('uSkyAmount')
+  const uOffset = uniform('uOffset')
+  const uImageSize = uniform('uImageSize')
   let gain = 1
+  let hasSky = false
+  let hasLocal = false
+  let noise = 0
+  let loaded = { width: 0, height: 0 }
+  // ノイズ除去は重いので、画像か強さが変わったときだけやり直す
+  let cleanedAmount = 0
+
+  /** 空の範囲・場所ごとの明るさ・ノイズの大きさを渡す。画像と縦横比が同じなら、地図の大きさは違ってよい */
+  const setMaps = (maps: PhotoMaps | null) => {
+    hasSky = !!maps?.sky.coverage
+    hasLocal = !!maps
+    noise = maps?.noise ?? 0
+    cleanedAmount = 0
+    if (!maps) return
+    for (const [unit, map] of [[2, maps.sky], [3, maps.local]] as const) {
+      gl.activeTexture(gl.TEXTURE0 + unit)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, map.width, map.height, 0, gl.RGBA, gl.FLOAT, map.data)
+    }
+    gl.uniform3fv(uAir, maps.local.air)
+  }
 
   /** 画像の一部(省略時は全体)をテクスチャに載せる */
   const load = (image: LinearImage, region: Region = { x: 0, y: 0, width: image.width, height: image.height }) => {
     canvas.width = region.width
     canvas.height = region.height
     gl.viewport(0, 0, region.width, region.height)
+    const left = Math.max(0, region.x - DENOISE_REACH)
+    const top = Math.max(0, region.y - DENOISE_REACH)
+    loaded = {
+      width: Math.min(image.width, region.x + region.width + DENOISE_REACH) - left,
+      height: Math.min(image.height, region.y + region.height + DENOISE_REACH) - top,
+    }
+    cleanedAmount = 0
     gl.activeTexture(gl.TEXTURE0)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH, image.width)
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, region.x)
-    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, region.y)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16UI, region.width, region.height, 0, gl.RGB_INTEGER, gl.UNSIGNED_SHORT, image.data)
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, left)
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, top)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16UI, loaded.width, loaded.height, 0, gl.RGB_INTEGER, gl.UNSIGNED_SHORT, image.data)
     for (const name of [gl.UNPACK_ROW_LENGTH, gl.UNPACK_SKIP_PIXELS, gl.UNPACK_SKIP_ROWS]) gl.pixelStorei(name, 0)
     gl.uniform1i(uHeight, region.height)
+    gl.uniform2i(uOffset, region.x, region.y)
+    gl.uniform2i(uInner, region.x - left, region.y - top)
+    gl.uniform2f(uImageSize, image.width, image.height)
     gain = image.gain
   }
 
+  const clean = (amount: number) => {
+    if (amount === cleanedAmount) return
+    const { width, height } = loaded
+    gl.activeTexture(gl.TEXTURE4)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16UI, width, height, 0, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, cleaned, 0)
+    gl.viewport(0, 0, width, height)
+    gl.useProgram(denoiseProgram)
+    gl.uniform1i(gl.getUniformLocation(denoiseProgram, 'uImage'), 0)
+    gl.uniform2i(gl.getUniformLocation(denoiseProgram, 'uSize'), width, height)
+    gl.uniform1f(gl.getUniformLocation(denoiseProgram, 'uNoise'), noise * (0.7 + amount * 0.8))
+    gl.uniform1f(gl.getUniformLocation(denoiseProgram, 'uAmount'), amount)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, canvas.width, canvas.height)
+    gl.useProgram(program)
+    cleanedAmount = amount
+  }
+
   const render = (settings: DevelopSettings) => {
+    const denoise = noise > 0 ? settings.denoise / 100 : 0
+    if (denoise > 0) clean(denoise)
+    gl.uniform1i(uImage, denoise > 0 ? 4 : 0)
+    gl.uniform1f(uBalance, hasLocal ? settings.balance / 100 : 0)
+    gl.uniform1f(uDehaze, hasLocal ? (settings.dehaze / 100) * 0.8 : 0)
+    gl.uniform1f(uBaseEv, Math.log2((gain * 2 ** settings.exposure) / MIDDLE_GRAY))
     gl.activeTexture(gl.TEXTURE1)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, LUT_SIZE, 1, 0, gl.RG, gl.FLOAT, buildToneLut(settings))
     gl.uniform3fv(uGain, channelGains(settings, gain))
@@ -134,12 +324,13 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
     const bands = bandAmounts(settings)
     gl.uniform3fv(uBandSaturation, bands.saturation)
     gl.uniform3fv(uBandLuminance, bands.luminance)
+    gl.uniform2f(uSkyAmount, hasSky ? settings.skyBlue / 100 : 0, hasSky ? settings.skyLuminance / 100 : 0)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
   const dispose = () => gl.getExtension('WEBGL_lose_context')?.loseContext()
 
-  return { load, render, dispose }
+  return { load, setMaps, render, dispose }
 }
 
 export type Renderer = ReturnType<typeof createRenderer>
