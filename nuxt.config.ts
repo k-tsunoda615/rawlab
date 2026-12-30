@@ -14,7 +14,7 @@ export default defineNuxtConfig({
   css: ['~/assets/main.css'],
   app: {
     head: {
-      title: 'RAW現像',
+      title: 'rawlab',
       htmlAttrs: { lang: 'ja' },
       meta: [
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },

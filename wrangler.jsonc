@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "raw-develop",
+  "name": "rawlab",
   "compatibility_date": "2026-12-01",
   // Workerのコードは持たず、静的アセットだけを配信する
   "assets": {
