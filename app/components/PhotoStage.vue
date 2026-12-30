@@ -154,6 +154,7 @@ const showBefore = computed(() => !!props.size && props.mode !== 'single' && !pr
   background: rgb(0 0 0 / 0.6);
   padding: 2px 8px;
   font-size: 12px;
+  white-space: nowrap;
   color: var(--color-ink);
 }
 </style>

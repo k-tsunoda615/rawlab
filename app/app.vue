@@ -91,7 +91,7 @@ onBeforeUnmount(() => {
     @dragleave.self="dragging = false"
     @drop.prevent="onDrop"
   >
-    <header class="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-3 text-sm">
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 text-sm sm:gap-3">
       <span class="font-semibold tracking-wide">rawlab</span>
       <div v-if="photo" class="hidden min-w-0 flex-1 items-baseline gap-3 sm:flex">
         <span class="truncate">{{ photo.name }}</span>
@@ -104,13 +104,13 @@ onBeforeUnmount(() => {
           <button type="button" class="icon-button" :disabled="disabled || !canUndo" title="取り消す（⌘Z / Ctrl+Z）" aria-label="取り消す" @click="undo">↶</button>
           <button type="button" class="icon-button" :disabled="disabled || !canRedo" title="やり直す（⇧⌘Z / Ctrl+Y）" aria-label="やり直す" @click="redo">↷</button>
         </div>
-        <div class="flex rounded-md border border-line p-0.5" role="radiogroup" aria-label="比べ方">
+        <div class="flex shrink-0 whitespace-nowrap rounded-md border border-line p-0.5" role="radiogroup" aria-label="比べ方">
           <button
             v-for="v in VIEWS"
             :key="v.value"
             type="button"
             role="radio"
-            class="rounded px-2.5 py-1"
+            class="rounded px-1.5 py-1 sm:px-2.5"
             :class="view === v.value ? 'bg-line text-ink' : 'text-dim hover:text-ink'"
             :aria-checked="view === v.value"
             :title="v.hint"
@@ -137,7 +137,7 @@ onBeforeUnmount(() => {
         </button>
       </template>
       <label
-        class="shrink-0 cursor-pointer rounded-md border border-line px-3 py-1.5 focus-within:outline-2 focus-within:outline-accent"
+        class="shrink-0 cursor-pointer rounded-md border border-line px-2 py-1.5 sm:px-3 focus-within:outline-2 focus-within:outline-accent"
         :class="photo ? '' : 'ml-auto'"
       >
         {{ photo ? '別の写真' : '開く' }}

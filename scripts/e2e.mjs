@@ -30,7 +30,9 @@ try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  page.on('console', m => m.type() === 'error' && errors.push(m.text()))
+  // シークレットのない環境では /api/ask が503を返し、端末内の解釈に切り替わる。これは想定どおりなので数えない
+  const askNotConfigured = m => m.location().url === `${origin}/api/ask` && m.text().includes('status of 503')
+  page.on('console', m => m.type() === 'error' && !askNotConfigured(m) && errors.push(m.text()))
   await page.goto(origin)
   await page.screenshot({ path: `${out}/start.png` })
 
