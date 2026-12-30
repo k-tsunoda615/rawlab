@@ -1,0 +1,16 @@
+node_modules
+.nuxt
+.output
+.wrangler
+dist
+public/libraw
+.env*
+.dev.vars*
+*.log
+.DS_Store
+# RAWファイルを誤ってコミットしない
+*.[cC][rR][23]
+*.[nN][eE][fF]
+*.[aA][rR][wW]
+*.[rR][aA][fF]
+*.[dD][nN][gG]

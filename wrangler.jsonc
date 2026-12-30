@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "raw-develop",
+  "compatibility_date": "2026-12-01",
+  // Workerのコードは持たず、静的アセットだけを配信する
+  "assets": {
+    "directory": "./.output/public",
+    "not_found_handling": "single-page-application"
+  }
+}

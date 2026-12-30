@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+/* 写真の色の見え方に影響しないよう、UIは無彩色にし、色は操作部だけに使う */
+@theme {
+  --font-sans: system-ui, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  --color-stage: #262626;
+  --color-panel: #1c1c1c;
+  --color-line: #3a3a3a;
+  --color-ink: #ededed;
+  --color-dim: #a8a8a8;
+  --color-accent: #e0a64b;
+}
+
+@layer base {
+  html, body, #__nuxt { height: 100%; }
+  body { @apply bg-stage text-ink font-sans antialiased; }
+  button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+}
+
+.range {
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  background: linear-gradient(var(--track, #565656), var(--track, #565656)) center / 100% 3px no-repeat;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-ink);
+  border: 3px solid var(--color-panel);
+  box-shadow: 0 0 0 1px #777;
+}
+.range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-ink);
+  border: 3px solid var(--color-panel);
+  box-shadow: 0 0 0 1px #777;
+}
+.range:disabled { opacity: 0.4; cursor: not-allowed; }
