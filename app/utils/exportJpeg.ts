@@ -1,4 +1,6 @@
 import type { DevelopSettings, LinearImage } from './develop'
+import { buildExif, insertExif } from './exif'
+import type { MetaExportOptions, PhotoMeta } from './metadata'
 import { createRenderer } from './renderer'
 import { downscale } from './resample'
 
@@ -9,6 +11,7 @@ export const exportJpeg = async (
   source: LinearImage,
   settings: DevelopSettings,
   { longEdge, quality }: { longEdge: number, quality: number },
+  meta?: { values: PhotoMeta, options: MetaExportOptions },
 ) => {
   const image = downscale(source, longEdge)
   const output = document.createElement('canvas')
@@ -39,5 +42,8 @@ export const exportJpeg = async (
   const blob = await new Promise<Blob | null>(resolve => output.toBlob(resolve, 'image/jpeg', quality))
   output.width = 0
   if (!blob) throw new Error('この大きさの画像は書き出せません。サイズを小さくしてください')
-  return blob
+  if (!meta) return blob
+  const app1 = buildExif(meta.values, meta.options, { width: image.width, height: image.height })
+  const jpeg = insertExif(new Uint8Array(await blob.arrayBuffer()), app1)
+  return new Blob([jpeg], { type: 'image/jpeg' })
 }

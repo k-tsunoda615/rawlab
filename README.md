@@ -27,4 +27,20 @@ pnpm dev
 - `app/utils/develop.ts` 調整の計算
 - `app/utils/renderer.ts` WebGL2での描画
 - `app/utils/exportJpeg.ts` JPEGの書き出し
+- `app/utils/exif.ts` 書き出しJPEGへのEXIF書き込み
+- `app/utils/metadata.ts` 撮影情報の読み取りと整形
+- `app/utils/askAdjust.ts` 言葉での調整（端末内のルールと、送る値の形）
+- `app/utils/adjustments.ts` 各調整の名前・範囲と、変更点の計算
+- `app/utils/history.ts` 取り消し・やり直し
+- `app/utils/histogram.ts` ヒストグラム
 - `app/composables/useDevelop.ts` 状態管理
+- `app/components/PhotoStage.vue` プレビューと前後比較（分割・並べる）
+
+## 操作
+
+| 操作 | 内容 |
+|---|---|
+| ⌘Z / Ctrl+Z | 取り消す |
+| ⇧⌘Z / Ctrl+Y | やり直す |
+| `\`（JISは `¥`）を押している間 | 調整前を表示 |
+| スライダーをダブルクリック、値をクリック | その項目を元に戻す |

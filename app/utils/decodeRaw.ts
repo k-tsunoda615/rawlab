@@ -1,13 +1,6 @@
 import type LibRawClass from 'libraw-wasm'
 import type { LinearImage } from './develop'
-
-export interface PhotoInfo {
-  camera: string
-  iso: number
-  shutter: number
-  aperture: number
-  focalLength: number
-}
+import { metaFromLibRaw, type LibRawMeta, type PhotoMeta } from './metadata'
 
 const whiteBalanceSpread = (multipliers: number[] | undefined) => {
   const rgb = multipliers?.slice(0, 3) ?? []
@@ -15,7 +8,7 @@ const whiteBalanceSpread = (multipliers: number[] | undefined) => {
   return Math.max(...rgb) / Math.min(...rgb)
 }
 
-export const decodeRaw = async (file: File): Promise<{ image: LinearImage, info: PhotoInfo }> => {
+export const decodeRaw = async (file: File): Promise<{ image: LinearImage, meta: PhotoMeta }> => {
   if (!globalThis.crossOriginIsolated) {
     throw new Error('ページの配信設定(COOP/COEPヘッダー)が不足しているため、RAWを読み込めません')
   }
@@ -43,13 +36,7 @@ export const decodeRaw = async (file: File): Promise<{ image: LinearImage, info:
     const gain = whiteBalanceSpread(color?.cam_mul) ?? whiteBalanceSpread(color?.pre_mul) ?? 1
     return {
       image: { width: decoded.width, height: decoded.height, data: decoded.data as Uint16Array, gain },
-      info: {
-        camera: [meta.camera_make, meta.camera_model].filter(Boolean).join(' '),
-        iso: meta.iso_speed,
-        shutter: meta.shutter,
-        aperture: meta.aperture,
-        focalLength: meta.focal_len,
-      },
+      meta: metaFromLibRaw(meta as LibRawMeta),
     }
   }
   finally {
