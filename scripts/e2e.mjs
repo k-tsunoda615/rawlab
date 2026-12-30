@@ -1,7 +1,7 @@
 // 使い方: pnpm build && pnpm e2e <RAWファイル> [保存先]
 // Cloudflareと同じ配信環境(wrangler dev)で、読み込み→調整→書き出しを通しで確認する
 import { spawn } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 
@@ -30,7 +30,9 @@ try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  page.on('console', m => m.type() === 'error' && errors.push(m.text()))
+  // シークレットのない環境では /api/ask が503を返し、端末内の解釈に切り替わる。これは想定どおりなので数えない
+  const askNotConfigured = m => m.location().url === `${origin}/api/ask` && m.text().includes('status of 503')
+  page.on('console', m => m.type() === 'error' && !askNotConfigured(m) && errors.push(m.text()))
   await page.goto(origin)
   await page.screenshot({ path: `${out}/start.png` })
 
@@ -55,6 +57,28 @@ try {
   }
   await page.getByLabel('長辺').selectOption('100000')
   await exportTo(`${out}/default.jpg`)
+  // 書き出したJPEGの先頭にEXIF(APP1)が入っていること
+  const head = (await readFile(`${out}/default.jpg`)).subarray(0, 12)
+  if (head.readUInt16BE(0) !== 0xFFD8 || head.readUInt16BE(2) !== 0xFFE1 || head.toString('latin1', 6, 10) !== 'Exif') {
+    throw new Error('書き出したJPEGにEXIFがありません')
+  }
+  console.log('EXIF: OK')
+
+  // 言葉での調整と、前後比較の表示
+  await page.getByLabel('調整の指示').fill('少し明るく、空の白飛びを抑えて')
+  await page.getByLabel('調整の指示').press('Enter')
+  await page.getByText('取り消す', { exact: true }).waitFor()
+  await page.getByRole('radio', { name: '分割' }).click()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `${out}/split.png` })
+  await page.getByRole('radio', { name: '並べる' }).click()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `${out}/side.png` })
+  await page.getByRole('radio', { name: '1枚' }).click()
+  await page.getByRole('tab', { name: '情報' }).click()
+  await page.screenshot({ path: `${out}/info.png` })
+  await page.getByRole('tab', { name: '調整' }).click()
+  await page.keyboard.press('ControlOrMeta+z')
   for (const [label, value] of [['ハイライト', -80], ['シャドウ', 60], ['色温度', 40], ['彩度', 20]]) {
     await page.getByRole('slider', { name: label }).fill(String(value))
   }

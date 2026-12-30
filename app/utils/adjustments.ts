@@ -1,0 +1,54 @@
+import type { DevelopSettings } from './develop'
+
+export type SettingKey = keyof DevelopSettings
+
+export interface Adjustment {
+  key: SettingKey
+  label: string
+  group: 'light' | 'color'
+  min: number
+  max: number
+  step: number
+  /** スライダーの背景。色の向きが分かる操作だけに付ける */
+  track?: string
+}
+
+/** スライダー・変更点・言葉での調整で共用する、各調整の名前と範囲 */
+export const ADJUSTMENTS: readonly Adjustment[] = [
+  { key: 'exposure', label: '露出', group: 'light', min: -5, max: 5, step: 0.05 },
+  { key: 'highlights', label: 'ハイライト', group: 'light', min: -100, max: 100, step: 1 },
+  { key: 'shadows', label: 'シャドウ', group: 'light', min: -100, max: 100, step: 1 },
+  { key: 'contrast', label: 'コントラスト', group: 'light', min: -100, max: 100, step: 1 },
+  { key: 'temperature', label: '色温度', group: 'color', min: -100, max: 100, step: 1, track: '#5b8fd6, #777, #dba03f' },
+  { key: 'tint', label: '色かぶり', group: 'color', min: -100, max: 100, step: 1, track: '#57a65c, #777, #c25fb4' },
+  { key: 'saturation', label: '彩度', group: 'color', min: -100, max: 100, step: 1 },
+]
+
+export const adjustmentOf = (key: SettingKey) => ADJUSTMENTS.find(a => a.key === key)!
+
+/** 範囲に収め、スライダーの刻みに揃える */
+export const clampSetting = (key: SettingKey, value: number) => {
+  const { min, max, step } = adjustmentOf(key)
+  const snapped = Math.round(value / step) * step
+  return Number(Math.min(max, Math.max(min, snapped)).toFixed(2))
+}
+
+export const formatSetting = (key: SettingKey, value: number) => {
+  const text = adjustmentOf(key).step < 1 ? value.toFixed(2) : String(Math.round(value))
+  return value > 0 ? `+${text}` : text
+}
+
+export interface SettingChange {
+  key: SettingKey
+  label: string
+  from: number
+  to: number
+}
+
+/** 2つの設定の違いを、スライダーの並び順で返す */
+export const diffSettings = (from: DevelopSettings, to: DevelopSettings): SettingChange[] =>
+  ADJUSTMENTS
+    .filter(({ key }) => Math.abs(from[key] - to[key]) > 1e-6)
+    .map(({ key, label }) => ({ key, label, from: from[key], to: to[key] }))
+
+export const sameSettings = (a: DevelopSettings, b: DevelopSettings) => diffSettings(a, b).length === 0

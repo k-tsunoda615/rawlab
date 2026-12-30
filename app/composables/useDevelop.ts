@@ -1,8 +1,12 @@
-import type { PhotoInfo } from '~/utils/decodeRaw'
+import { emptyMeta, type MetaExportOptions, type PhotoMeta } from '~/utils/metadata'
 import { defaultSettings, estimateExposure, type DevelopSettings, type LinearImage } from '~/utils/develop'
+import { computeHistogram, type Histogram } from '~/utils/histogram'
 import type { Renderer } from '~/utils/renderer'
 
 const PREVIEW_LONG_EDGE = 2048
+const HISTOGRAM_LONG_EDGE = 320
+const HISTOGRAM_INTERVAL = 90
+const HISTORY_DELAY = 350
 
 const saveBlob = (blob: Blob, name: string) => {
   const link = document.createElement('a')
@@ -15,22 +19,89 @@ const saveBlob = (blob: Blob, name: string) => {
 // 処理でメインスレッドが止まる前に、状態表示を画面へ反映させる
 const nextPaint = () => new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve)))
 
-export const useDevelop = (canvas: Readonly<Ref<HTMLCanvasElement | null>>) => {
+export const useDevelop = (
+  canvas: Readonly<Ref<HTMLCanvasElement | null | undefined>>,
+  beforeCanvas: Readonly<Ref<HTMLCanvasElement | null | undefined>>,
+) => {
   const settings = reactive<DevelopSettings>(defaultSettings())
   const initial = ref<DevelopSettings>(defaultSettings())
-  const photo = shallowRef<{ name: string, image: LinearImage, info: PhotoInfo } | null>(null)
+  const photo = shallowRef<{ name: string, image: LinearImage, preview: { width: number, height: number } } | null>(null)
+  const meta = reactive<PhotoMeta>(emptyMeta())
+  const metaOptions = reactive<MetaExportOptions>({ include: true, includeGps: false })
   const status = ref<'idle' | 'loading' | 'exporting'>('idle')
   const error = ref('')
   const comparing = ref(false)
+  const histogram = shallowRef<Histogram | null>(null)
 
   let renderer: Renderer | null = null
   let preview: LinearImage | null = null
   let frame = 0
+  let beforeDirty = true
+
+  // 取り消し・やり直し。スライダーを動かし終えたところで1件にまとめる
+  const history = createHistory(defaultSettings())
+  const historyVersion = ref(0)
+  let historyTimer: ReturnType<typeof setTimeout> | undefined
+  const commitNow = () => {
+    clearTimeout(historyTimer)
+    if (history.commit({ ...settings })) historyVersion.value++
+  }
+  const canUndo = computed(() => historyVersion.value >= 0 && history.canUndo())
+  const canRedo = computed(() => historyVersion.value >= 0 && history.canRedo())
+  const restore = (next: DevelopSettings) => {
+    Object.assign(settings, next)
+    historyVersion.value++
+  }
+  const undo = () => {
+    commitNow()
+    restore(history.undo())
+  }
+  const redo = () => {
+    commitNow()
+    restore(history.redo())
+  }
+
+  // ヒストグラムは縮小コピーから作る。描画と同じフレームで読まないと中身が消える
+  const histogramCanvas = import.meta.client ? document.createElement('canvas') : null
+  let histogramAt = 0
+  let histogramTimer: ReturnType<typeof setTimeout> | undefined
+  const updateHistogram = (source: HTMLCanvasElement) => {
+    const now = performance.now()
+    clearTimeout(histogramTimer)
+    if (now - histogramAt < HISTOGRAM_INTERVAL) {
+      histogramTimer = setTimeout(() => draw(), HISTOGRAM_INTERVAL)
+      return
+    }
+    histogramAt = now
+    const target = histogramCanvas!
+    const size = fitSize(source.width, source.height, HISTOGRAM_LONG_EDGE)
+    target.width = size.width
+    target.height = size.height
+    const context = target.getContext('2d')
+    if (!context) return
+    context.drawImage(source, 0, 0, size.width, size.height)
+    histogram.value = computeHistogram(context.getImageData(0, 0, size.width, size.height).data)
+  }
+
+  const copyBefore = (source: HTMLCanvasElement) => {
+    const target = beforeCanvas.value
+    if (!target) return
+    target.width = source.width
+    target.height = source.height
+    target.getContext('2d')?.drawImage(source, 0, 0)
+    beforeDirty = false
+  }
 
   const draw = () => {
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => {
-      if (preview) renderer?.render(comparing.value ? initial.value : { ...settings })
+      if (!preview || !renderer || !canvas.value) return
+      if (beforeDirty) {
+        renderer.render(initial.value)
+        copyBefore(canvas.value)
+      }
+      renderer.render(comparing.value ? initial.value : { ...settings })
+      if (!comparing.value) updateHistogram(canvas.value)
     })
   }
 
@@ -39,6 +110,7 @@ export const useDevelop = (canvas: Readonly<Ref<HTMLCanvasElement | null>>) => {
     renderer = createRenderer(canvas.value)
     if (preview) {
       renderer.load(preview)
+      beforeDirty = true
       draw()
     }
   }
@@ -55,15 +127,26 @@ export const useDevelop = (canvas: Readonly<Ref<HTMLCanvasElement | null>>) => {
     // 前の写真を先に手放し、2枚分のメモリを同時に使わない
     photo.value = null
     preview = null
+    histogram.value = null
     await nextPaint()
     try {
-      const { image, info } = await decodeRaw(file)
-      preview = downscale(image, PREVIEW_LONG_EDGE)
+      const decoded = await decodeRaw(file)
+      preview = downscale(decoded.image, PREVIEW_LONG_EDGE)
       initial.value = { ...defaultSettings(), exposure: estimateExposure(preview) }
       Object.assign(settings, initial.value)
+      history.reset(initial.value)
+      historyVersion.value++
+      // 作成者と著作権は写真をまたいで引き継ぐ。RAWに入っていればそちらを使う
+      const { artist, copyright } = meta
+      Object.assign(meta, decoded.meta, {
+        artist: decoded.meta.artist || artist,
+        copyright: decoded.meta.copyright || copyright,
+      })
+      metaOptions.includeGps = false
+      beforeDirty = true
       if (!renderer) setupRenderer()
       else renderer.load(preview)
-      photo.value = { name: file.name, image, info }
+      photo.value = { name: file.name, image: decoded.image, preview: { width: preview.width, height: preview.height } }
       draw()
     }
     catch (cause) {
@@ -80,7 +163,10 @@ export const useDevelop = (canvas: Readonly<Ref<HTMLCanvasElement | null>>) => {
     error.value = ''
     await nextPaint()
     try {
-      const blob = await exportJpeg(photo.value.image, { ...settings }, options)
+      const blob = await exportJpeg(photo.value.image, { ...settings }, options, {
+        values: { ...meta },
+        options: { ...metaOptions },
+      })
       saveBlob(blob, `${photo.value.name.replace(/\.[^.]+$/, '')}.jpg`)
     }
     catch (cause) {
@@ -91,7 +177,14 @@ export const useDevelop = (canvas: Readonly<Ref<HTMLCanvasElement | null>>) => {
     }
   }
 
-  const reset = () => Object.assign(settings, initial.value)
+  /** 言葉での調整などで、まとめて値を変える。取り消しは1回で戻る */
+  const apply = (next: DevelopSettings) => {
+    commitNow()
+    Object.assign(settings, next)
+    commitNow()
+  }
+
+  const reset = () => apply(initial.value)
 
   const onLost = (event: Event) => event.preventDefault()
 
@@ -107,9 +200,18 @@ export const useDevelop = (canvas: Readonly<Ref<HTMLCanvasElement | null>>) => {
   })
   onBeforeUnmount(() => {
     cancelAnimationFrame(frame)
+    clearTimeout(historyTimer)
+    clearTimeout(histogramTimer)
     renderer?.dispose()
   })
   watch([settings, comparing], draw)
+  watch(settings, () => {
+    clearTimeout(historyTimer)
+    historyTimer = setTimeout(commitNow, HISTORY_DELAY)
+  })
 
-  return { settings, initial, photo, status, error, comparing, open, save, reset }
+  return {
+    settings, initial, photo, meta, metaOptions, status, error, comparing, histogram,
+    canUndo, canRedo, undo, redo, open, save, apply, reset,
+  }
 }

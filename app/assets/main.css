@@ -9,6 +9,9 @@
   --color-ink: #ededed;
   --color-dim: #a8a8a8;
   --color-accent: #e0a64b;
+  /* 変更点の増減。写真の色と紛れないよう淡くする */
+  --color-up: #e8c48a;
+  --color-down: #9bbbe3;
 }
 
 @layer base {
@@ -18,6 +21,18 @@
   button:disabled { cursor: not-allowed; }
   :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 }
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  font-size: 18px;
+  color: var(--color-ink);
+}
+.icon-button:hover:not(:disabled) { background: var(--color-line); }
+.icon-button:disabled { opacity: 0.35; }
 
 .range {
   appearance: none;
