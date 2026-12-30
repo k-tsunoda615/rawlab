@@ -1,5 +1,7 @@
+import { defaultCurve, type CurveSettings } from './curve'
+
 /** 現像設定。露出はEV、それ以外は -100〜100 */
-export interface DevelopSettings {
+export interface DevelopSettings extends CurveSettings {
   exposure: number
   temperature: number
   tint: number
@@ -43,6 +45,7 @@ export const defaultSettings = (): DevelopSettings => ({
   greenLuminance: 0,
   orangeSaturation: 0,
   orangeLuminance: 0,
+  ...defaultCurve(),
 })
 
 /**

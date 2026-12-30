@@ -1,3 +1,4 @@
+import { CURVE_LUT_SIZE, buildCurveLut, hasCurve } from './curve'
 import {
   COLOR_BANDS, LUT_MAX_EV, LUT_MIN_EV, LUT_SIZE, MIDDLE_GRAY, bandAmounts, buildToneLut, channelGains,
   type DevelopSettings, type LinearImage,
@@ -98,6 +99,8 @@ uniform float uBalance;
 uniform float uBaseEv;
 uniform float uDehaze;
 uniform vec3 uAir;
+uniform sampler2D uCurve;
+uniform bool uHasCurve;
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2627, 0.6780, 0.0593);
@@ -112,6 +115,14 @@ vec2 tone(float v) {
   float p = clamp((ev - (${LUT_MIN_EV.toFixed(1)})) / ${(LUT_MAX_EV - LUT_MIN_EV).toFixed(1)}, 0.0, 1.0) * ${(LUT_SIZE - 1).toFixed(1)};
   int i = min(int(p), ${LUT_SIZE - 2});
   return mix(texelFetch(uTone, ivec2(i, 0), 0).rg, texelFetch(uTone, ivec2(i + 1, 0), 0).rg, p - float(i));
+}
+
+vec3 curve(vec3 v) {
+  vec3 p = clamp(v, 0.0, 1.0) * ${(CURVE_LUT_SIZE - 1).toFixed(1)};
+  ivec3 i = min(ivec3(p), ${CURVE_LUT_SIZE - 2});
+  vec3 low = vec3(texelFetch(uCurve, ivec2(i.r, 0), 0).r, texelFetch(uCurve, ivec2(i.g, 0), 0).g, texelFetch(uCurve, ivec2(i.b, 0), 0).b);
+  vec3 high = vec3(texelFetch(uCurve, ivec2(i.r + 1, 0), 0).r, texelFetch(uCurve, ivec2(i.g + 1, 0), 0).g, texelFetch(uCurve, ivec2(i.b + 1, 0), 0).b);
+  return mix(low, high, p - vec3(i));
 }
 
 // 画素の色相が各色域(青・緑・オレンジ)にどれだけ入るか。灰色に近い画素には効かせない
@@ -170,7 +181,8 @@ void main() {
     float pale = 1.0 - smoothstep(0.1, 0.4, sky.z);
     c *= exp2(inSky * (max(uSkyAmount.x, 0.0) * pale * vec3(-1.0, -0.4, 0.0) + uSkyAmount.y));
   }
-  outColor = vec4(tone(c.r).g, tone(c.g).g, tone(c.b).g, 1.0);
+  vec3 shown = vec3(tone(c.r).g, tone(c.g).g, tone(c.b).g);
+  outColor = vec4(uHasCurve ? curve(shown) : shown, 1.0);
 }`
 
 const compile = (gl: WebGL2RenderingContext, type: number, source: string) => {
@@ -221,6 +233,7 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
     for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.LINEAR)
   }
   const cleaned = createTexture(4)
+  createTexture(5)
   const framebuffer = gl.createFramebuffer()
 
   const uniform = (name: string) => gl.getUniformLocation(program, name)
@@ -228,6 +241,8 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
   gl.uniform1i(uniform('uTone'), 1)
   gl.uniform1i(uniform('uSky'), 2)
   gl.uniform1i(uniform('uLocal'), 3)
+  gl.uniform1i(uniform('uCurve'), 5)
+  const uHasCurve = uniform('uHasCurve')
   const uImage = uniform('uImage')
   const uInner = uniform('uInner')
   const uBalance = uniform('uBalance')
@@ -319,6 +334,12 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
     gl.uniform1f(uBaseEv, Math.log2((gain * 2 ** settings.exposure) / MIDDLE_GRAY))
     gl.activeTexture(gl.TEXTURE1)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, LUT_SIZE, 1, 0, gl.RG, gl.FLOAT, buildToneLut(settings))
+    const curved = hasCurve(settings)
+    gl.uniform1i(uHasCurve, curved ? 1 : 0)
+    if (curved) {
+      gl.activeTexture(gl.TEXTURE5)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, CURVE_LUT_SIZE, 1, 0, gl.RGBA, gl.FLOAT, buildCurveLut(settings))
+    }
     gl.uniform3fv(uGain, channelGains(settings, gain))
     gl.uniform1f(uSaturation, 1 + settings.saturation / 100)
     const bands = bandAmounts(settings)

@@ -54,6 +54,14 @@ const NATURAL = /(目|肉眼)で見た|見た目(に|の|どお|通)|見たま�
 export const isNaturalRequest = (instruction: string) =>
   /^(もっと)?((目|肉眼)で見た|見た目どおり|見た目通り|見たまま)(の|に|みたいな|ような)?(感じ|印象|雰囲気|とおり|通り|まま|色)?(に近く|に近づけ|に寄せ|で|に|っぽく)?(して|してください|て|てください|お願いします)?[。！!]?$/.test(instruction.trim())
 
+/** カーブやヒストグラムでの自動補正だけの指示か */
+export const isCurveRequest = (instruction: string) =>
+  /^(トーン)?(カーブ|ヒストグラム)(を|で|から|に合わせて|を使って)?(自動で?|自動的に)?(整え|補正|調整|直)?(して|てください|してください|て)?[。！!]?$|^自動(で)?(補正|調整)(して|してください)?[。！!]?$/.test(instruction.trim())
+
+/** 全部を元に戻すだけの指示か。カーブはClaudeに任せていないので、端末内で戻す */
+export const isResetRequest = (instruction: string) =>
+  /^(全部|すべて|全て)?(を)?(元に戻して?|リセット(して)?)(ください)?[。！!]?$/.test(instruction.trim())
+
 const SKY_PART = /空(を|が|の|は|だけ)[^、。]*(青|濃|鮮やか|あざやか|色)|青空/
 const BLUE_PART = /(海|水面|青)(を|が|の|は)[^、。]*(青|濃|鮮やか|あざやか|色)/
 const SKY_OR_BLUE = new RegExp(`${SKY_PART.source}|${BLUE_PART.source}`)
