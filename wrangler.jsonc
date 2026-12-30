@@ -13,5 +13,11 @@
   // シークレット(ANTHROPIC_API_KEY, ACCESS_TEAM_DOMAIN, ACCESS_AUD)は wrangler secret put で設定する
   "vars": {
     "ASK_MODEL": "claude-haiku-5-5"
+  },
+  // ブランチごとのプレビュー(wrangler preview)は上の設定を引き継がないので、別に書く
+  "previews": {
+    "vars": {
+      "ASK_MODEL": "claude-haiku-5-5"
+    }
   }
 }
