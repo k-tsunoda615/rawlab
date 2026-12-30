@@ -1,18 +1,16 @@
 <script setup lang="ts">
 import type { SettingChange } from '~/utils/adjustments'
-import { buildAskRequest, localProvider, type AskProvider, type AskRequest } from '~/utils/askAdjust'
+import { buildAskRequest, remoteProvider, type AskProvider, type AskRequest } from '~/utils/askAdjust'
 import type { DevelopSettings } from '~/utils/develop'
 import { summarizeHistogram, type Histogram } from '~/utils/histogram'
-import type { PhotoMeta } from '~/utils/metadata'
 
 const props = withDefaults(defineProps<{
   settings: DevelopSettings
   initial: DevelopSettings
   histogram: Histogram | null
-  meta: PhotoMeta
   disabled?: boolean
   provider?: AskProvider
-}>(), { provider: localProvider })
+}>(), { provider: remoteProvider() })
 
 const emit = defineEmits<{ apply: [settings: DevelopSettings] }>()
 
@@ -25,6 +23,8 @@ const last = shallowRef<{
   before: DevelopSettings
   changes: SettingChange[]
   reasons: string[]
+  source: 'claude' | 'local'
+  notice?: string
   request: AskRequest
 } | null>(null)
 const showRequest = ref(false)
@@ -38,12 +38,14 @@ const ask = async (instruction = text.value) => {
       props.settings,
       props.initial,
       props.histogram ? summarizeHistogram(props.histogram) : null,
-      { iso: props.meta.iso, shutter: props.meta.shutter, aperture: props.meta.aperture, focalLength: props.meta.focalLength },
     )
     const before = { ...props.settings }
     const proposal = await props.provider(request)
     const changes = diffSettings(before, proposal.settings)
-    last.value = { instruction: request.instruction, before, changes, reasons: proposal.reasons, request }
+    last.value = {
+      instruction: request.instruction, before, changes, request,
+      reasons: proposal.reasons, source: proposal.source, notice: proposal.notice,
+    }
     if (changes.length) emit('apply', proposal.settings)
     text.value = ''
   }
@@ -78,7 +80,7 @@ const undoLast = () => {
         class="shrink-0 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-line disabled:opacity-40"
         :disabled="disabled || busy || !text.trim()"
       >
-        反映
+        {{ busy ? '解釈中…' : '反映' }}
       </button>
     </form>
     <div v-if="!last" class="flex flex-wrap gap-1.5">
@@ -87,7 +89,7 @@ const undoLast = () => {
         :key="example"
         type="button"
         class="rounded-full border border-line px-2.5 py-0.5 text-xs text-dim hover:text-ink disabled:opacity-40"
-        :disabled="disabled"
+        :disabled="disabled || busy"
         @click="ask(example)"
       >
         {{ example }}
@@ -96,12 +98,16 @@ const undoLast = () => {
 
     <div v-if="last" class="space-y-2 rounded-md border border-line bg-stage p-3" aria-live="polite">
       <p class="text-sm">「{{ last.instruction }}」</p>
+      <p v-if="last.notice" class="text-xs text-accent">{{ last.notice }}</p>
       <template v-if="last.changes.length">
-        <p class="text-xs text-dim">{{ last.reasons.join('、') }}</p>
+        <p class="text-xs text-dim">
+          {{ last.reasons.join('、') }}
+          <span class="whitespace-nowrap">（{{ last.source === 'claude' ? 'Claudeが解釈' : '端末内で解釈' }}）</span>
+        </p>
         <ChangeList :changes="last.changes" />
         <div class="flex items-center justify-between pt-1">
           <button type="button" class="text-xs text-dim underline-offset-2 hover:text-ink hover:underline" @click="showRequest = !showRequest">
-            {{ showRequest ? '解釈に使った値を閉じる' : '解釈に使った値を見る' }}
+            {{ showRequest ? '送った内容を閉じる' : '送った内容を見る' }}
           </button>
           <div class="flex gap-2">
             <button type="button" class="rounded-md px-2 py-1 text-sm text-dim hover:text-ink" @click="last = null">閉じる</button>
@@ -112,13 +118,13 @@ const undoLast = () => {
       </template>
       <template v-else>
         <p class="text-sm text-dim">
-          この言い方はまだ分かりません。「明るく」「暖かく」「彩度を+20」のように書いてください。
+          {{ last.reasons.length ? last.reasons.join('、') : '指示から調整を読み取れませんでした。「明るく」「暖かく」「彩度を+20」のように書いてみてください。' }}
         </p>
         <div class="flex justify-end">
           <button type="button" class="rounded-md px-2 py-1 text-sm text-dim hover:text-ink" @click="last = null">閉じる</button>
         </div>
       </template>
     </div>
-    <p class="text-xs text-dim">端末内で解釈します。写真や指示は外部に送信しません。</p>
+    <p class="text-xs text-dim">指示文・スライダーの値・ヒストグラムの数値だけをClaudeに送ります。写真は送りません。</p>
   </section>
 </template>

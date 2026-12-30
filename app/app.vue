@@ -204,7 +204,6 @@ onBeforeUnmount(() => {
             :settings="settings"
             :initial="initial"
             :histogram="histogram"
-            :meta="meta"
             :disabled="disabled"
             @apply="apply"
           />

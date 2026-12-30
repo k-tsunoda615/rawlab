@@ -2,9 +2,16 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "rawlab",
   "compatibility_date": "2026-12-01",
-  // Workerのコードは持たず、静的アセットだけを配信する
+  // Workerは「言葉で調整」の /api/ask だけを受け持つ。それ以外は静的アセットをそのまま返す
+  "main": "worker/index.ts",
   "assets": {
     "directory": "./.output/public",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // シークレット(ANTHROPIC_API_KEY, ACCESS_TEAM_DOMAIN, ACCESS_AUD)は wrangler secret put で設定する
+  "vars": {
+    "ASK_MODEL": "claude-haiku-5-5"
   }
 }

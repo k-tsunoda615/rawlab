@@ -8,12 +8,14 @@
     "build": "nuxt generate",
     "preview": "pnpm build && wrangler dev",
     "deploy:cf": "pnpm build && wrangler deploy",
-    "typecheck": "nuxt typecheck",
+    "typecheck": "nuxt typecheck && pnpm typecheck:worker",
+    "typecheck:worker": "wrangler types worker/worker-configuration.d.ts > /dev/null && tsc -p worker",
     "test": "vitest run",
     "e2e": "node scripts/e2e.mjs",
     "postinstall": "node scripts/copy-libraw.mjs && nuxt prepare"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "libraw-wasm": "1.6.0",
     "nuxt": "^4.7.1",
     "vue": "^3.5.48",

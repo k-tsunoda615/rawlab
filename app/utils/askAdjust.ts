@@ -13,7 +13,6 @@ export interface AskRequest {
   initial: DevelopSettings
   ranges: Record<SettingKey, { min: number, max: number }>
   histogram: HistogramSummary | null
-  shooting: { iso: number, shutter: number, aperture: number, focalLength: number }
 }
 
 export interface AskProposal {
@@ -23,22 +22,20 @@ export interface AskProposal {
   reasons: string[]
 }
 
-/** 言葉を受け取り、新しいスライダー値を返す。今は端末内のルールで、後からAIに差し替えられる */
-export type AskProvider = (request: AskRequest) => Promise<AskProposal>
+/** 言葉を受け取り、新しいスライダー値を返す */
+export type AskProvider = (request: AskRequest) => Promise<AskProposal & { source: 'claude' | 'local', notice?: string }>
 
 export const buildAskRequest = (
   instruction: string,
   current: DevelopSettings,
   initial: DevelopSettings,
   histogram: HistogramSummary | null,
-  shooting: AskRequest['shooting'],
 ): AskRequest => ({
   instruction: instruction.trim().slice(0, 500),
   current: { ...current },
   initial: { ...initial },
   ranges: Object.fromEntries(ADJUSTMENTS.map(a => [a.key, { min: a.min, max: a.max }])) as AskRequest['ranges'],
   histogram,
-  shooting,
 })
 
 type Deltas = Partial<Record<SettingKey, number>>
@@ -152,7 +149,51 @@ export const interpretLocally = (request: AskRequest): AskProposal => {
   return { settings: next, reasons }
 }
 
-export const localProvider: AskProvider = async request => interpretLocally(request)
+export const localProvider: AskProvider = async request => ({ ...interpretLocally(request), source: 'local' })
+
+/** 受け取った設定を範囲に収める。欠けた項目は今の値のまま */
+export const sanitizeSettings = (value: unknown, current: DevelopSettings): DevelopSettings => {
+  const source = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  const next = { ...current }
+  for (const { key } of ADJUSTMENTS) {
+    const v = source[key]
+    if (typeof v === 'number' && Number.isFinite(v)) next[key] = clampSetting(key, v)
+  }
+  return next
+}
+
+const ASK_TIMEOUT = 20_000
+
+/**
+ * 同じ配信元の /api/ask (Cloudflare Worker) 経由でClaudeに解釈させる。
+ * 使えないとき(未設定・未ログイン・通信できない)は端末内のルールで解釈する。
+ */
+export const remoteProvider = (endpoint = '/api/ask'): AskProvider => async request => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ASK_TIMEOUT)
+  let notice = 'Claudeに接続できなかったため、端末内で解釈しました'
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+      signal: controller.signal,
+    })
+    const body = await response.json().catch(() => null) as { settings?: unknown, reasons?: unknown, error?: string } | null
+    if (response.ok && body?.settings) {
+      const reasons = Array.isArray(body.reasons) ? body.reasons.filter((r): r is string => typeof r === 'string').slice(0, 8) : []
+      return { settings: sanitizeSettings(body.settings, request.current), reasons, source: 'claude' }
+    }
+    if (body?.error) notice = `${body.error}。端末内で解釈しました`
+  }
+  catch {
+    // 通信できないときは下の端末内の解釈に任せる
+  }
+  finally {
+    clearTimeout(timer)
+  }
+  return { ...interpretLocally(request), source: 'local', notice }
+}
 
 /** 提案が今の状態から何を変えるか */
 export const proposalChanges = (current: DevelopSettings, proposal: AskProposal) => diffSettings(current, proposal.settings)

@@ -207,7 +207,7 @@ describe('ヒストグラム', () => {
 
 describe('言葉での調整(端末内)', () => {
   const request = (instruction: string, current = defaultSettings()) =>
-    buildAskRequest(instruction, current, defaultSettings(), null, { iso: 100, shutter: 0.01, aperture: 8, focalLength: 35 })
+    buildAskRequest(instruction, current, defaultSettings(), null)
 
   it('よくある言い回しを、スライダーの増減にする', () => {
     expect(interpretLocally(request('明るく')).settings.exposure).toBeCloseTo(0.4)
@@ -246,6 +246,6 @@ describe('言葉での調整(端末内)', () => {
 
   it('送る内容に画素やファイル名を含めない', () => {
     const keys = Object.keys(request('明るく')).sort()
-    expect(keys).toEqual(['current', 'histogram', 'initial', 'instruction', 'ranges', 'shooting'])
+    expect(keys).toEqual(['current', 'histogram', 'initial', 'instruction', 'ranges'])
   })
 })
