@@ -13,8 +13,26 @@ void main() {
 
 const glslVec3 = (values: readonly number[]) => `vec3(${values.map(v => v.toFixed(1)).join(', ')})`
 
-// ノイズ除去が見る範囲(画素)。書き出しのタイルはこの分だけ広く読み、継ぎ目を出さない
+// ノイズ除去とシャープが見る範囲(画素)。書き出しのタイルはこの分だけ広く読み、継ぎ目を出さない
 const DENOISE_REACH = 4
+const SHARPEN_REACH = 5
+const REACH = DENOISE_REACH + SHARPEN_REACH
+/** シャープの半径(画素)の上限。見る範囲(SHARPEN_REACH)に収まるようにする */
+export const SHARPEN_SIGMA_LIMIT = SHARPEN_REACH / 2
+
+/**
+ * シャープの量・半径・マスクをシェーダーに渡す値にする。
+ * 半径は元の大きさの画素で決め、縮小した画像ではその分だけ小さくする。
+ * 縮小した画像では半径が1画素に満たず、シャープはほとんど見えない(等倍表示で確かめる)
+ */
+export const sharpenParams = (settings: Pick<DevelopSettings, 'sharpenAmount' | 'sharpenRadius' | 'sharpenMasking'>, scale: number) => {
+  const sigma = Math.min(SHARPEN_SIGMA_LIMIT, settings.sharpenRadius * Math.min(1, scale))
+  return {
+    amount: sigma >= 0.25 ? (settings.sharpenAmount / 100) * 1.4 : 0,
+    sigma: Math.max(sigma, 0.25),
+    mask: settings.sharpenMasking / 100,
+  }
+}
 
 /**
  * ノイズ除去。まわり7×7画素のうち、模様の似た画素だけを平均する(non-local means の小さな版)。
@@ -102,6 +120,10 @@ uniform vec3 uAir;
 uniform sampler2D uCurve;
 uniform bool uHasCurve;
 uniform bool uClipWarning;
+uniform ivec2 uLoaded;
+uniform float uSharpAmount;
+uniform float uSharpSigma;
+uniform float uSharpMask;
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2627, 0.6780, 0.0593);
@@ -147,10 +169,44 @@ float skyWeight(vec3 c, vec4 sky) {
   return smoothstep(0.1, 0.7, sky.w) * smoothstep(-0.6, -0.25, ev) * (1.0 - smoothstep(0.3, 0.7, off));
 }
 
+// 明るさの平方根。暗部と明部でシャープの効き方を揃える
+float lumaAt(ivec2 p) {
+  vec3 v = vec3(texelFetch(uImage, clamp(p, ivec2(0), uLoaded - 1), 0).rgb) / 65535.0;
+  return sqrt(max(dot(v, LUMA), 0.0));
+}
+
+/**
+ * アンシャープマスク。明るさだけを、まわりをぼかした値との差の分だけ強め、色は変えない。
+ * マスクは明るさの傾きが小さい(平らな)所でかけないようにする。
+ */
+vec3 sharpen(vec3 c, ivec2 p) {
+  float center = sqrt(max(dot(c, LUMA), 0.0));
+  int reach = min(${SHARPEN_REACH}, int(ceil(uSharpSigma * 2.0)));
+  float sum = 0.0;
+  float total = 0.0;
+  for (int y = -${SHARPEN_REACH}; y <= ${SHARPEN_REACH}; y++) {
+    for (int x = -${SHARPEN_REACH}; x <= ${SHARPEN_REACH}; x++) {
+      if (abs(x) > reach || abs(y) > reach) continue;
+      float w = exp(-float(x * x + y * y) / (2.0 * uSharpSigma * uSharpSigma));
+      sum += lumaAt(p + ivec2(x, y)) * w;
+      total += w;
+    }
+  }
+  // 縁取り(白い縁)が出すぎないよう、強める量に上限を置く
+  float detail = clamp(center - sum / total, -0.08, 0.08);
+  float gx = lumaAt(p + ivec2(1, 0)) - lumaAt(p - ivec2(1, 0));
+  float gy = lumaAt(p + ivec2(0, 1)) - lumaAt(p - ivec2(0, 1));
+  float edge = length(vec2(gx, gy));
+  float mask = uSharpMask > 0.0 ? smoothstep(uSharpMask * 0.03, uSharpMask * 0.08, edge) : 1.0;
+  float sharpened = max(center + uSharpAmount * detail * mask, 0.0);
+  return center > 1e-4 ? c * (sharpened * sharpened) / (center * center) : c;
+}
+
 void main() {
   ivec2 at = ivec2(int(gl_FragCoord.x), uHeight - 1 - int(gl_FragCoord.y));
   vec2 place = (vec2(at + uOffset) + 0.5) / uImageSize;
   vec3 c = vec3(texelFetch(uImage, at + uInner, 0).rgb) / 65535.0;
+  if (uSharpAmount > 0.0) c = sharpen(c, at + uInner);
   vec4 sky = vec4(0.0);
   float inSky = 0.0;
   if (uSkyAmount != vec2(0.0)) {
@@ -251,6 +307,10 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
   gl.uniform1i(uniform('uCurve'), 5)
   const uHasCurve = uniform('uHasCurve')
   const uClipWarning = uniform('uClipWarning')
+  const uLoaded = uniform('uLoaded')
+  const uSharpAmount = uniform('uSharpAmount')
+  const uSharpSigma = uniform('uSharpSigma')
+  const uSharpMask = uniform('uSharpMask')
   const uImage = uniform('uImage')
   const uInner = uniform('uInner')
   const uBalance = uniform('uBalance')
@@ -292,11 +352,11 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
     canvas.width = region.width
     canvas.height = region.height
     gl.viewport(0, 0, region.width, region.height)
-    const left = Math.max(0, region.x - DENOISE_REACH)
-    const top = Math.max(0, region.y - DENOISE_REACH)
+    const left = Math.max(0, region.x - REACH)
+    const top = Math.max(0, region.y - REACH)
     loaded = {
-      width: Math.min(image.width, region.x + region.width + DENOISE_REACH) - left,
-      height: Math.min(image.height, region.y + region.height + DENOISE_REACH) - top,
+      width: Math.min(image.width, region.x + region.width + REACH) - left,
+      height: Math.min(image.height, region.y + region.height + REACH) - top,
     }
     cleanedAmount = 0
     gl.activeTexture(gl.TEXTURE0)
@@ -309,6 +369,7 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
     gl.uniform1i(uHeight, region.height)
     gl.uniform2i(uOffset, region.x, region.y)
     gl.uniform2i(uInner, region.x - left, region.y - top)
+    gl.uniform2i(uLoaded, loaded.width, loaded.height)
     gl.uniform2f(uImageSize, image.width, image.height)
     gain = image.gain
   }
@@ -333,9 +394,16 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
     cleanedAmount = amount
   }
 
-  /** clipWarning は画面表示だけに使う。書き出しでは渡さない */
-  const render = (settings: DevelopSettings, { clipWarning = false }: { clipWarning?: boolean } = {}) => {
+  /**
+   * clipWarning は画面表示だけに使う。書き出しでは渡さない。
+   * scale は元の大きさに対する、描く画像の縮小率(縮小なら1未満)。シャープの半径を元の大きさの画素で揃えるのに使う
+   */
+  const render = (settings: DevelopSettings, { clipWarning = false, scale = 1 }: { clipWarning?: boolean, scale?: number } = {}) => {
     gl.uniform1i(uClipWarning, clipWarning ? 1 : 0)
+    const sharp = sharpenParams(settings, scale)
+    gl.uniform1f(uSharpAmount, sharp.amount)
+    gl.uniform1f(uSharpSigma, sharp.sigma)
+    gl.uniform1f(uSharpMask, sharp.mask)
     const denoise = noise > 0 ? settings.denoise / 100 : 0
     if (denoise > 0) clean(denoise)
     gl.uniform1i(uImage, denoise > 0 ? 4 : 0)

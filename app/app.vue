@@ -106,6 +106,7 @@ const changes = computed(() => diffSettings(initial.value, { ...settings }))
 // 細かい調整は折りたたみ、変えた件数だけを見せる
 const detailGroups = computed(() => ([
   { group: 'clean', title: 'かすみとノイズ', note: 'ノイズ除去の効果は、縮小した画面では分かりにくく、元のサイズで書き出すとよく分かります。' },
+  { group: 'detail', title: 'シャープ', note: '輪郭をくっきりさせます。効き目は等倍表示（Z キー）で確かめてください。縮小した画面ではほとんど見えません。マスクを上げると、空や肌など平らな所にはかけません。' },
   { group: 'sky', title: '空', note: photo.value && !hasSky.value ? 'この写真では空を見つけられませんでした。' : '' },
   { group: 'band', title: '色ごと', note: '青は空や海、緑は草木、オレンジは肌や砂に効きます。' },
 ] as const).map((g) => {

@@ -1,6 +1,6 @@
 import type { DevelopSettings, LinearImage } from './develop'
 import { buildExif, insertExif } from './exif'
-import { applyGeometry, geometrySize, isIdentity, type Geometry } from './geometry'
+import { applyGeometry, defaultGeometry, geometrySize, isIdentity, type Geometry } from './geometry'
 import type { MetaExportOptions, PhotoMeta } from './metadata'
 import { createRenderer } from './renderer'
 import { downscale } from './resample'
@@ -31,6 +31,8 @@ export const exportJpeg = async (
   geometry?: Geometry,
 ) => {
   const image = fitGeometry(source, geometry, longEdge)
+  // シャープの半径は元の大きさの画素で決めるので、縮小した分を渡す
+  const scale = image.width / geometrySize(source.width, source.height, geometry ?? defaultGeometry()).width
   const output = document.createElement('canvas')
   output.width = image.width
   output.height = image.height
@@ -49,7 +51,7 @@ export const exportJpeg = async (
           width: Math.min(TILE, image.width - x),
           height: Math.min(TILE, image.height - y),
         })
-        renderer.render(settings)
+        renderer.render(settings, { scale })
         context.drawImage(tile, x, y)
       }
     }

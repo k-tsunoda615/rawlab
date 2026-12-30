@@ -6,7 +6,7 @@ export type SettingKey = keyof DevelopSettings
 export interface Adjustment {
   key: SettingKey
   label: string
-  group: 'light' | 'color' | 'clean' | 'sky' | 'band' | 'curve'
+  group: 'light' | 'color' | 'clean' | 'detail' | 'sky' | 'band' | 'curve'
   min: number
   max: number
   step: number
@@ -26,6 +26,9 @@ export const ADJUSTMENTS: readonly Adjustment[] = [
   { key: 'saturation', label: '彩度', group: 'color', min: -100, max: 100, step: 1 },
   { key: 'dehaze', label: 'かすみ除去', group: 'clean', min: 0, max: 100, step: 1 },
   { key: 'denoise', label: 'ノイズ除去', group: 'clean', min: 0, max: 100, step: 1 },
+  { key: 'sharpenAmount', label: 'シャープの量', group: 'detail', min: 0, max: 150, step: 1 },
+  { key: 'sharpenRadius', label: 'シャープの半径', group: 'detail', min: 0.5, max: 2.5, step: 0.1 },
+  { key: 'sharpenMasking', label: 'シャープのマスク', group: 'detail', min: 0, max: 100, step: 1 },
   { key: 'skyBlue', label: '空の青さ', group: 'sky', min: -100, max: 100, step: 1, track: '#777, #3f7fd9' },
   { key: 'skyLuminance', label: '空の明るさ', group: 'sky', min: -100, max: 100, step: 1 },
   { key: 'blueSaturation', label: '青の鮮やかさ', group: 'band', min: -100, max: 100, step: 1, track: '#777, #3f7fd9' },
@@ -39,8 +42,11 @@ export const ADJUSTMENTS: readonly Adjustment[] = [
   }))),
 ]
 
-/** Claudeに動かしてもらう調整。カーブは点が多く、写真を見ずに決められないので含めない */
-export const ASK_ADJUSTMENTS = ADJUSTMENTS.filter(a => a.group !== 'curve')
+/**
+ * Claudeに動かしてもらう調整。カーブは点が多く、シャープは等倍で見ないと決められないので、
+ * どちらも写真を見ずに決められず含めない
+ */
+export const ASK_ADJUSTMENTS = ADJUSTMENTS.filter(a => a.group !== 'curve' && a.group !== 'detail')
 
 export const adjustmentOf = (key: SettingKey) => ADJUSTMENTS.find(a => a.key === key)!
 

@@ -71,6 +71,8 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
   let renderer: Renderer | null = null
   /** 縮小しただけの画像。向きと切り抜きはここからかけ直す */
   let base: LinearImage | null = null
+  /** プレビューの、元の大きさに対する縮小率。シャープの半径を揃えるのに使う */
+  let previewScale = 1
   let preview: LinearImage | null = null
   let frame = 0
   let beforeDirty = true
@@ -161,7 +163,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
       zoomRegion = key
       zoomSize.value = { width: width / ratio, height: height / ratio }
     }
-    zoomRenderer.render(comparing.value ? initial.value : { ...settings }, { clipWarning: clipWarning.value && !comparing.value })
+    zoomRenderer.render(comparing.value ? initial.value : { ...settings }, { clipWarning: clipWarning.value && !comparing.value, scale: 1 })
   }
 
   const draw = () => {
@@ -172,7 +174,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
         renderer.render(initial.value)
         copyBefore(canvas.value)
       }
-      renderer.render(comparing.value ? initial.value : { ...settings }, { clipWarning: clipWarning.value && !comparing.value })
+      renderer.render(comparing.value ? initial.value : { ...settings }, { clipWarning: clipWarning.value && !comparing.value, scale: previewScale })
       if (!comparing.value && !clipWarning.value) updateHistogram(canvas.value)
       drawZoom()
     })
@@ -271,6 +273,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
     try {
       const decoded = await decodeRaw(file)
       base = downscale(decoded.image, PREVIEW_LONG_EDGE)
+      previewScale = base.width / decoded.image.width
       preview = base
       maps.value = measureMaps(preview)
       photoNoise = estimateNoise(decoded.image)
@@ -348,7 +351,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
   /** 今の調整にカーブだけをかけ直した設定。カーブを外した状態のヒストグラムから決めるので、何度押しても同じ結果になる */
   const curved = (): DevelopSettings => {
     if (!preview || !renderer || !canvas.value) return { ...settings }
-    renderer.render({ ...settings, ...defaultCurve() })
+    renderer.render({ ...settings, ...defaultCurve() }, { scale: previewScale })
     const pixels = readSmall(canvas.value)
     draw()
     const sky = maps.value?.sky
@@ -375,7 +378,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
   /** 今の調整で描いた小さな画像。一覧に使う */
   const captureThumbnail = () => new Promise<Blob | null>((resolve) => {
     if (!preview || !renderer || !canvas.value) return resolve(null)
-    renderer.render({ ...settings })
+    renderer.render({ ...settings }, { scale: previewScale })
     const small = readSmall(canvas.value)
     draw()
     if (!small) return resolve(null)

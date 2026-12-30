@@ -14,6 +14,10 @@ export interface DevelopSettings extends CurveSettings {
   /** かすみ・ノイズを取る強さ(0〜100) */
   dehaze: number
   denoise: number
+  /** シャープの量(0〜150)・半径(元の大きさでの画素)・マスク(0〜100、平らな所にかけない強さ) */
+  sharpenAmount: number
+  sharpenRadius: number
+  sharpenMasking: number
   /** 自動で見つけた空だけに効く青さと明るさ */
   skyBlue: number
   skyLuminance: number
@@ -37,6 +41,9 @@ export const defaultSettings = (): DevelopSettings => ({
   saturation: 0,
   dehaze: 0,
   denoise: 0,
+  sharpenAmount: 0,
+  sharpenRadius: 1,
+  sharpenMasking: 0,
   skyBlue: 0,
   skyLuminance: 0,
   blueSaturation: 0,

@@ -85,6 +85,12 @@ try {
   await page.getByRole('img', { name: /（等倍）/ }).waitFor({ timeout: 60_000 })
   await page.waitForTimeout(300)
   await page.screenshot({ path: `${out}/zoom.png` })
+  // シャープは等倍で確かめる
+  await page.getByText('シャープ', { exact: true }).click()
+  await page.getByRole('slider', { name: 'シャープの量' }).fill('80')
+  await page.getByRole('slider', { name: 'シャープのマスク' }).fill('30')
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: `${out}/zoom-sharpen.png` })
   await page.keyboard.press('Escape')
   await page.getByRole('tab', { name: '切り抜き' }).click()
   await page.getByRole('button', { name: /右に90°/ }).click()
