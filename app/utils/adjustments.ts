@@ -1,3 +1,4 @@
+import { CURVE_CHANNELS, CURVE_LIMIT, CURVE_POINTS, curveKey } from './curve'
 import type { DevelopSettings } from './develop'
 
 export type SettingKey = keyof DevelopSettings
@@ -5,7 +6,7 @@ export type SettingKey = keyof DevelopSettings
 export interface Adjustment {
   key: SettingKey
   label: string
-  group: 'light' | 'color' | 'clean' | 'sky' | 'band'
+  group: 'light' | 'color' | 'clean' | 'sky' | 'band' | 'curve'
   min: number
   max: number
   step: number
@@ -33,7 +34,13 @@ export const ADJUSTMENTS: readonly Adjustment[] = [
   { key: 'greenLuminance', label: '緑の明るさ', group: 'band', min: -100, max: 100, step: 1 },
   { key: 'orangeSaturation', label: 'オレンジの鮮やかさ', group: 'band', min: -100, max: 100, step: 1, track: '#777, #e08a3c' },
   { key: 'orangeLuminance', label: 'オレンジの明るさ', group: 'band', min: -100, max: 100, step: 1 },
+  ...CURVE_CHANNELS.flatMap(c => CURVE_POINTS.map((p): Adjustment => ({
+    key: curveKey(c.id, p.id), label: `カーブ ${c.label}の${p.label}`, group: 'curve', min: -CURVE_LIMIT, max: CURVE_LIMIT, step: 1,
+  }))),
 ]
+
+/** Claudeに動かしてもらう調整。カーブは点が多く、写真を見ずに決められないので含めない */
+export const ASK_ADJUSTMENTS = ADJUSTMENTS.filter(a => a.group !== 'curve')
 
 export const adjustmentOf = (key: SettingKey) => ADJUSTMENTS.find(a => a.key === key)!
 

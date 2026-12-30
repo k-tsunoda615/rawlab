@@ -5,7 +5,7 @@ import type { ViewMode } from '~/components/PhotoStage.vue'
 const stage = useTemplateRef<{ canvas: HTMLCanvasElement | null, before: HTMLCanvasElement | null }>('stage')
 const {
   settings, initial, photo, meta, metaOptions, status, error, comparing, histogram, hasSky,
-  canUndo, canRedo, undo, redo, open, save, apply, natural, reset,
+  canUndo, canRedo, undo, redo, open, save, apply, natural, curved, reset,
 } = useDevelop(computed(() => stage.value?.canvas), computed(() => stage.value?.before))
 
 const longEdge = ref(4096)
@@ -33,6 +33,7 @@ const detailGroups = computed(() => ([
   const items = ADJUSTMENTS.filter(a => a.group === g.group)
   return { ...g, items, changed: changes.value.filter(c => items.some(a => a.key === c.key)).length }
 }))
+const curveChanged = computed(() => changes.value.filter(c => adjustmentOf(c.key).group === 'curve').length)
 const revert = (key: SettingKey) => apply({ ...settings, [key]: initial.value[key] })
 
 const outputSize = computed(() => {
@@ -219,9 +220,19 @@ onBeforeUnmount(() => {
               目で見た印象に近づける
             </button>
             <p class="mt-2 text-xs text-dim">明暗差・かすみ・ノイズ・空の色を、写真に合わせてまとめて整えます。</p>
+            <button
+              type="button"
+              class="mt-3 w-full rounded-md border border-line py-2 text-sm hover:bg-line disabled:opacity-40"
+              :disabled="disabled"
+              @click="apply(curved())"
+            >
+              カーブを自動で整える
+            </button>
+            <p class="mt-2 text-xs text-dim">RGBのヒストグラムから、明暗の幅と色かぶりを整えます。</p>
           </div>
           <AskAdjust
             :natural="natural"
+            :curved="curved"
             :settings="settings"
             :initial="initial"
             :histogram="histogram"
@@ -263,6 +274,19 @@ onBeforeUnmount(() => {
               :disabled="disabled"
             />
           </section>
+          <details class="border-t border-line pt-5">
+            <summary class="cursor-pointer font-semibold">
+              トーンカーブ
+              <span v-if="curveChanged" class="ml-1 text-sm font-normal text-accent">{{ curveChanged }}件変更</span>
+            </summary>
+            <CurveEditor
+              class="mt-3"
+              :settings="settings"
+              :histogram="photo ? histogram : null"
+              :disabled="disabled"
+              @change="(key, value) => { settings[key] = value }"
+            />
+          </details>
           <details v-for="g in detailGroups" :key="g.title" class="border-t border-line pt-5">
             <summary class="cursor-pointer font-semibold">
               {{ g.title }}

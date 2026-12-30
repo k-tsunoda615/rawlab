@@ -1,3 +1,5 @@
+import { autoCurve } from '~/utils/autoCurve'
+import { defaultCurve } from '~/utils/curve'
 import { emptyMeta, type MetaExportOptions, type PhotoMeta } from '~/utils/metadata'
 import { defaultSettings, estimateExposure, type DevelopSettings, type LinearImage } from '~/utils/develop'
 import { computeHistogram, type Histogram } from '~/utils/histogram'
@@ -72,6 +74,16 @@ export const useDevelop = (
 
   // ヒストグラムは縮小コピーから作る。描画と同じフレームで読まないと中身が消える
   const histogramCanvas = import.meta.client ? document.createElement('canvas') : null
+  const readSmall = (source: HTMLCanvasElement) => {
+    const target = histogramCanvas!
+    const size = fitSize(source.width, source.height, HISTOGRAM_LONG_EDGE)
+    target.width = size.width
+    target.height = size.height
+    const context = target.getContext('2d', { willReadFrequently: true })
+    if (!context) return null
+    context.drawImage(source, 0, 0, size.width, size.height)
+    return context.getImageData(0, 0, size.width, size.height)
+  }
   let histogramAt = 0
   let histogramTimer: ReturnType<typeof setTimeout> | undefined
   const updateHistogram = (source: HTMLCanvasElement) => {
@@ -82,14 +94,8 @@ export const useDevelop = (
       return
     }
     histogramAt = now
-    const target = histogramCanvas!
-    const size = fitSize(source.width, source.height, HISTOGRAM_LONG_EDGE)
-    target.width = size.width
-    target.height = size.height
-    const context = target.getContext('2d')
-    if (!context) return
-    context.drawImage(source, 0, 0, size.width, size.height)
-    histogram.value = computeHistogram(context.getImageData(0, 0, size.width, size.height).data)
+    const pixels = readSmall(source)
+    if (pixels) histogram.value = computeHistogram(pixels.data)
   }
 
   const copyBefore = (source: HTMLCanvasElement) => {
@@ -203,6 +209,22 @@ export const useDevelop = (
   /** 目で見た印象に近づけた設定。写真がなければ今のまま */
   const natural = () => (maps.value ? naturalLook({ ...settings }, maps.value, photoNoise) : { ...settings })
 
+  /** 今の調整にカーブだけをかけ直した設定。カーブを外した状態のヒストグラムから決めるので、何度押しても同じ結果になる */
+  const curved = (): DevelopSettings => {
+    if (!preview || !renderer || !canvas.value) return { ...settings }
+    renderer.render({ ...settings, ...defaultCurve() })
+    const pixels = readSmall(canvas.value)
+    draw()
+    const sky = maps.value?.sky
+    if (!pixels || !sky) return { ...settings }
+    const isSky = (i: number) => {
+      const x = Math.floor(((i % pixels.width) / pixels.width) * sky.width)
+      const y = Math.floor((Math.floor(i / pixels.width) / pixels.height) * sky.height)
+      return sky.data[(y * sky.width + x) * 4 + 3]! > 0.5
+    }
+    return { ...settings, ...autoCurve(pixels.data, isSky) }
+  }
+
   const reset = () => apply(initial.value)
 
   const onLost = (event: Event) => event.preventDefault()
@@ -231,6 +253,6 @@ export const useDevelop = (
 
   return {
     settings, initial, photo, meta, metaOptions, status, error, comparing, histogram, hasSky,
-    canUndo, canRedo, undo, redo, open, save, apply, natural, reset,
+    canUndo, canRedo, undo, redo, open, save, apply, natural, curved, reset,
   }
 }

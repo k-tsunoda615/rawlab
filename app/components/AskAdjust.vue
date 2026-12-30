@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { SettingChange } from '~/utils/adjustments'
-import { buildAskRequest, isNaturalRequest, remoteProvider, withoutSky, type AskProvider, type AskRequest } from '~/utils/askAdjust'
+import { buildAskRequest, isCurveRequest, isNaturalRequest, isResetRequest, remoteProvider, withoutSky, type AskProvider, type AskRequest } from '~/utils/askAdjust'
 import type { DevelopSettings } from '~/utils/develop'
 import { summarizeHistogram, type Histogram } from '~/utils/histogram'
 
@@ -11,6 +11,8 @@ const props = withDefaults(defineProps<{
   hasSky?: boolean
   /** 「目で見た感じに」とだけ頼まれたときの設定。写真を測って決めるので、Claudeには聞かない */
   natural?: () => DevelopSettings
+  /** 「カーブを自動で」と頼まれたときの設定 */
+  curved?: () => DevelopSettings
   disabled?: boolean
   provider?: AskProvider
 }>(), { provider: remoteProvider() })
@@ -33,6 +35,18 @@ const last = shallowRef<{
 } | null>(null)
 const showRequest = ref(false)
 
+/** 写真を測れば決まる指示は、Claudeに聞かずに端末内で答える */
+const measure = (instruction: string) => {
+  if (props.natural && isNaturalRequest(instruction)) {
+    return { settings: props.natural(), reasons: ['写真の明暗差・かすみ・ノイズを測り、目で見た印象に近づける'] }
+  }
+  if (props.curved && isCurveRequest(instruction)) {
+    return { settings: props.curved(), reasons: ['RGBのヒストグラムから、明暗の幅と色かぶりを整える'] }
+  }
+  if (isResetRequest(instruction)) return { settings: { ...props.initial }, reasons: ['開いた直後の状態に戻す'] }
+  return null
+}
+
 const ask = async (instruction = text.value) => {
   if (!instruction.trim() || busy.value || props.disabled) return
   busy.value = true
@@ -44,10 +58,8 @@ const ask = async (instruction = text.value) => {
       props.histogram ? summarizeHistogram(props.histogram) : null,
     )
     const before = { ...props.settings }
-    const measured = props.natural && isNaturalRequest(request.instruction)
-    const answer = props.natural && measured
-      ? { settings: props.natural(), reasons: ['写真の明暗差・かすみ・ノイズを測り、目で見た印象に近づける'], source: 'local' as const }
-      : await props.provider(request)
+    const measured = measure(request.instruction)
+    const answer = measured ? { ...measured, source: 'local' as const } : await props.provider(request)
     const proposal = props.hasSky ? answer : { ...answer, ...withoutSky(answer, before) }
     const changes = diffSettings(before, proposal.settings)
     last.value = {

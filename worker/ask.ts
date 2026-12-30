@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema'
-import { ADJUSTMENTS } from '../app/utils/adjustments'
+import { ADJUSTMENTS, ASK_ADJUSTMENTS } from '../app/utils/adjustments'
 import { sanitizeSettings, type AskRequest } from '../app/utils/askAdjust'
 import type { DevelopSettings } from '../app/utils/develop'
 
@@ -114,8 +114,8 @@ export const SYSTEM_PROMPT = `あなたはRAW現像アプリの調整を手伝�
 
 const settingsSchema = {
   type: 'object',
-  properties: Object.fromEntries(ADJUSTMENTS.map(a => [a.key, { type: 'number' as const, description: `${a.label}(${a.min}〜${a.max})` }])),
-  required: ADJUSTMENTS.map(a => a.key),
+  properties: Object.fromEntries(ASK_ADJUSTMENTS.map(a => [a.key, { type: 'number' as const, description: `${a.label}(${a.min}〜${a.max})` }])),
+  required: ASK_ADJUSTMENTS.map(a => a.key),
   additionalProperties: false,
 } as const
 
@@ -130,11 +130,13 @@ export const OUTPUT_FORMAT = jsonSchemaOutputFormat({
   additionalProperties: false,
 })
 
+const pickAsk = <T>(source: Record<string, T>) => Object.fromEntries(ASK_ADJUSTMENTS.map(a => [a.key, source[a.key]!]))
+
 export const userMessage = (request: AskRequest) => JSON.stringify({
   instruction: request.instruction,
-  current: request.current,
-  initial: request.initial,
-  ranges: request.ranges,
+  current: pickAsk({ ...request.current }),
+  initial: pickAsk({ ...request.initial }),
+  ranges: pickAsk(request.ranges),
   histogram: request.histogram,
 })
 
