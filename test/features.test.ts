@@ -228,6 +228,24 @@ describe('言葉での調整(端末内)', () => {
     expect(interpretLocally(request('露出+1.2')).settings.exposure).toBeCloseTo(1.2)
   })
 
+  it('空や草木を名指しした指示は、全体の色を変えずにその色だけを動かす', () => {
+    const sky = interpretLocally(request('空を青くして')).settings
+    expect(sky.blueSaturation).toBeGreaterThan(0)
+    expect(sky.temperature).toBe(0)
+    expect(sky.saturation).toBe(0)
+    const leaf = interpretLocally(request('緑を鮮やかに')).settings
+    expect(leaf.greenSaturation).toBeGreaterThan(0)
+    expect(leaf.saturation).toBe(0)
+    expect(interpretLocally(request('全体を青くして')).settings.temperature).toBeLessThan(0)
+    expect(interpretLocally(request('青っぽさを取って')).settings.temperature).toBeGreaterThan(0)
+  })
+
+  it('色ごとの数値の指示を、露出と取り違えない', () => {
+    const { settings } = interpretLocally(request('青の明るさを-20'))
+    expect(settings.blueLuminance).toBe(-20)
+    expect(settings.exposure).toBe(0)
+  })
+
   it('範囲を超えない', () => {
     const current = { ...defaultSettings(), saturation: 95 }
     expect(interpretLocally(request('かなり鮮やかに', current)).settings.saturation).toBe(100)

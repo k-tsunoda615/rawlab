@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  LUT_MAX_EV, LUT_MIN_EV, buildToneLut, channelGains, defaultSettings, displayCurve, estimateExposure, toneOffset,
+  COLOR_BANDS, LUT_MAX_EV, LUT_MIN_EV, bandAmounts, buildToneLut, channelGains, defaultSettings, displayCurve, estimateExposure, toneOffset,
 } from '../app/utils/develop'
 import { downscale, fitSize } from '../app/utils/resample'
 
@@ -47,6 +47,24 @@ describe('倍率', () => {
   it('自動露出は暗い画像を持ち上げる', () => {
     const data = new Uint16Array(300).fill(65535 * 0.045)
     expect(estimateExposure({ width: 10, height: 10, data, gain: 1 })).toBeCloseTo(1.2, 1)
+  })
+})
+
+describe('色ごと', () => {
+  it('初期値では何も変えず、青・緑・オレンジの順に渡す', () => {
+    expect(bandAmounts(defaultSettings())).toEqual({ saturation: [0, 0, 0], luminance: [0, 0, 0] })
+    expect(bandAmounts({ ...defaultSettings(), blueSaturation: 50, orangeLuminance: -20 }))
+      .toEqual({ saturation: [0.5, 0, 0], luminance: [0, 0, -0.2] })
+  })
+
+  it('色域どうしは、完全に効く範囲が重ならない', () => {
+    for (const a of COLOR_BANDS) {
+      for (const b of COLOR_BANDS) {
+        if (a === b) continue
+        const gap = Math.abs(((a.hue - b.hue + 540) % 360) - 180)
+        expect(gap).toBeGreaterThanOrEqual(a.full + b.zero)
+      }
+    }
   })
 })
 
