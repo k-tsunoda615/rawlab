@@ -10,17 +10,32 @@ const stage = useTemplateRef<{
   zoom: HTMLCanvasElement | null
   box: { width: number, height: number }
 }>('stage')
-const {
-  settings, initial, photo, meta, metaOptions, status, error, comparing, histogram, hasSky,
-  geometry, editingCrop, zoom, zoomSize, preparing, hasGeometry,
-  canUndo, canRedo, undo, redo, open, save, apply, natural, curved, reset,
-  toggleZoom, closeZoom, panZoom,
-} = useDevelop({
+const develop = useDevelop({
   canvas: computed(() => stage.value?.canvas),
   before: computed(() => stage.value?.before),
   zoom: computed(() => stage.value?.zoom),
   box: computed(() => stage.value?.box),
 })
+const {
+  settings, initial, photo, meta, metaOptions, status, error, comparing, histogram, hasSky,
+  geometry, editingCrop, zoom, zoomSize, preparing, hasGeometry, clipWarning,
+  canUndo, canRedo, undo, redo, save, apply, natural, curved, reset,
+  toggleZoom, closeZoom, panZoom,
+} = develop
+const library = useLibrary(develop)
+const { entries, activeId, active, clipboard, presets, batch, switching } = library
+const busy = computed(() => status.value !== 'idle' || batch.running || switching.value)
+const presetName = ref('')
+const chosenPreset = ref('')
+const savePreset = async () => {
+  await library.savePreset(presetName.value)
+  chosenPreset.value = presetName.value.trim()
+  presetName.value = ''
+}
+const applyChosenPreset = () => {
+  const preset = presets.value.find(p => p.name === chosenPreset.value)
+  if (preset) library.applyPreset(preset)
+}
 
 const longEdge = ref(4096)
 const quality = ref(90)
@@ -28,7 +43,7 @@ const dragging = ref(false)
 const view = ref<ViewMode>('single')
 const tab = ref<'adjust' | 'crop' | 'info'>('adjust')
 const TABS = [{ value: 'adjust', label: '調整' }, { value: 'crop', label: '切り抜き' }, { value: 'info', label: '情報' }] as const
-const disabled = computed(() => !photo.value || status.value !== 'idle')
+const disabled = computed(() => !photo.value || busy.value)
 
 // 「切り抜き」タブを開いている間は枠を編集する。閉じると切り抜いた結果を表示する
 watch(tab, (value) => {
@@ -109,14 +124,14 @@ const outputSize = computed(() => {
 
 const onPick = (event: Event) => {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = [...(input.files ?? [])]
   input.value = ''
-  if (file) open(file)
+  if (files.length) void library.addFiles(files)
 }
 const onDrop = (event: DragEvent) => {
   dragging.value = false
-  const file = event.dataTransfer?.files[0]
-  if (file) open(file)
+  const files = [...(event.dataTransfer?.files ?? [])]
+  if (files.length) void library.addFiles(files)
 }
 
 const details = computed(() => (photo.value ? [cameraName(meta), shootingSummary(meta)].filter(Boolean).join('  ') : ''))
@@ -147,6 +162,16 @@ const onKeydown = (event: KeyboardEvent) => {
   }
   else if (event.key === 'Escape' && zoom.active) {
     closeZoom()
+  }
+  else if (event.key.toLowerCase() === 'j' && !mod) {
+    clipWarning.value = !clipWarning.value
+  }
+  else if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && event.altKey && entries.value.length > 1) {
+    // Alt + 左右で前後の写真へ
+    event.preventDefault()
+    const index = entries.value.findIndex(e => e.id === activeId.value)
+    const next = entries.value[(index + (event.key === 'ArrowRight' ? 1 : -1) + entries.value.length) % entries.value.length]
+    if (next) void library.select(next.id)
   }
 }
 const onKeyup = (event: KeyboardEvent) => {
@@ -232,8 +257,8 @@ onBeforeUnmount(() => {
         class="shrink-0 cursor-pointer rounded-md border border-line px-2 py-1.5 sm:px-3 focus-within:outline-2 focus-within:outline-accent"
         :class="photo ? '' : 'ml-auto'"
       >
-        {{ photo ? '別の写真' : '開く' }}
-        <input type="file" class="sr-only" :disabled="status !== 'idle'" @change="onPick">
+        {{ photo ? '写真を追加' : '開く' }}
+        <input type="file" class="sr-only" multiple :disabled="busy" @change="onPick">
       </label>
     </header>
 
@@ -266,15 +291,25 @@ onBeforeUnmount(() => {
               </p>
               <label class="mt-6 inline-block cursor-pointer rounded-md bg-accent px-5 py-2.5 font-semibold text-black focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink">
                 ファイルを選ぶ
-                <input type="file" class="sr-only" data-testid="file" @change="onPick">
+                <input type="file" class="sr-only" data-testid="file" multiple @change="onPick">
               </label>
-              <p class="mt-3 hidden text-sm text-dim md:block">ここにドロップしても開けます</p>
+              <p class="mt-3 hidden text-sm text-dim md:block">ここにドロップしても開けます。何枚でも選べます</p>
             </div>
           </div>
-          <div v-if="status === 'exporting' || preparing" class="absolute inset-x-0 top-4 flex justify-center" role="status">
-            <span class="rounded-full bg-black/70 px-4 py-1.5 text-sm">{{ preparing || 'JPEGを書き出しています…' }}</span>
+          <div v-if="status !== 'idle' && photo || preparing || batch.running" class="absolute inset-x-0 top-4 flex justify-center" role="status">
+            <span class="rounded-full bg-black/70 px-4 py-1.5 text-sm">
+              {{ batch.running ? `まとめて書き出しています… ${batch.done}/${batch.total}` : preparing || (status === 'loading' ? 'RAWを現像しています…' : 'JPEGを書き出しています…') }}
+            </span>
           </div>
         </div>
+        <FilmStrip
+          v-if="entries.length > 1"
+          :entries="entries"
+          :active-id="activeId"
+          :disabled="busy"
+          @select="library.select"
+          @remove="library.removeEntry"
+        />
         <div v-if="error" role="alert" class="mx-3 mb-3 flex items-start gap-3 rounded-md bg-[#5a2a24] px-4 py-3 text-sm">
           <p class="flex-1">{{ error }}</p>
           <button type="button" class="text-dim hover:text-ink" aria-label="エラーを閉じる" @click="error = ''">×</button>
@@ -298,7 +333,16 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-show="tab === 'adjust'" class="min-h-0 flex-1 space-y-6 overflow-y-auto p-5" role="tabpanel">
-          <HistogramView :histogram="photo ? histogram : null" />
+          <p v-if="active?.restored" class="rounded-md bg-stage px-3 py-2 text-xs text-dim">
+            前回この写真に加えた調整を戻しました。調整は端末内に自動で保存しています。
+          </p>
+          <div>
+            <HistogramView :histogram="photo ? histogram : null" />
+            <label class="mt-2 flex items-center gap-2 text-xs text-dim">
+              <input v-model="clipWarning" type="checkbox" class="accent-accent" :disabled="disabled">
+              白飛びを赤、黒つぶれを青で写真に示す（J キー）
+            </label>
+          </div>
           <div>
             <button
               type="button"
@@ -402,6 +446,53 @@ onBeforeUnmount(() => {
             <ChangeList v-if="changes.length" :changes="changes" revertable :disabled="disabled" @revert="revert" />
             <p v-else class="text-sm text-dim">開いた直後から変えた項目がここに並びます。</p>
           </section>
+          <section class="space-y-3 border-t border-line pt-5" aria-labelledby="reuse">
+            <h2 id="reuse" class="font-semibold">調整のコピーとプリセット</h2>
+            <div class="flex flex-wrap gap-2 text-sm">
+              <button type="button" class="rounded-md border border-line px-3 py-1.5 hover:bg-line disabled:opacity-40" :disabled="disabled" @click="library.copy">調整をコピー</button>
+              <button type="button" class="rounded-md border border-line px-3 py-1.5 hover:bg-line disabled:opacity-40" :disabled="disabled || !clipboard" @click="library.pasteHere">この写真に貼り付け</button>
+              <button
+                v-if="entries.length > 1"
+                type="button"
+                class="rounded-md border border-line px-3 py-1.5 hover:bg-line disabled:opacity-40"
+                :disabled="disabled || !clipboard"
+                @click="library.pasteAll"
+              >
+                すべての写真に貼り付け（{{ entries.length }}枚）
+              </button>
+            </div>
+            <p class="text-xs text-dim">コピーするのはスライダーとカーブの値です。向きと切り抜きは写真ごとのままです。</p>
+            <div v-if="presets.length" class="flex gap-2 text-sm">
+              <select v-model="chosenPreset" class="min-w-0 flex-1 rounded-md border border-line bg-stage px-2 py-1.5" aria-label="プリセット">
+                <option value="" disabled>プリセットを選ぶ</option>
+                <option v-for="p in presets" :key="p.name" :value="p.name">{{ p.name }}</option>
+              </select>
+              <button type="button" class="rounded-md border border-line px-3 py-1.5 hover:bg-line disabled:opacity-40" :disabled="disabled || !chosenPreset" @click="applyChosenPreset">当てる</button>
+              <button
+                type="button"
+                class="rounded-md px-2 py-1.5 text-dim hover:text-ink disabled:opacity-40"
+                :disabled="!chosenPreset"
+                :aria-label="`プリセット「${chosenPreset}」を消す`"
+                title="このプリセットを消す"
+                @click="library.deletePreset(chosenPreset).then(() => (chosenPreset = ''))"
+              >
+                消す
+              </button>
+            </div>
+            <form class="flex gap-2 text-sm" @submit.prevent="savePreset">
+              <input
+                v-model="presetName"
+                type="text"
+                maxlength="40"
+                class="min-w-0 flex-1 rounded-md border border-line bg-stage px-2 py-1.5 placeholder:text-dim/70"
+                placeholder="プリセットの名前"
+                aria-label="プリセットの名前"
+                :disabled="disabled"
+              >
+              <button type="submit" class="rounded-md border border-line px-3 py-1.5 hover:bg-line disabled:opacity-40" :disabled="disabled || !presetName.trim()">今の調整を保存</button>
+            </form>
+            <p class="text-xs text-dim">プリセットは露出を含みません。当てても、写真ごとの露出はそのままです。</p>
+          </section>
         </div>
 
         <div v-show="tab === 'crop'" class="min-h-0 flex-1 space-y-6 overflow-y-auto p-5" role="tabpanel">
@@ -481,6 +572,20 @@ onBeforeUnmount(() => {
           <button type="submit" data-testid="export" class="mt-3 w-full rounded-md bg-accent py-2.5 font-semibold text-black disabled:opacity-40" :disabled="disabled">
             {{ status === 'exporting' ? '書き出しています…' : 'JPEGを書き出す' }}
           </button>
+          <template v-if="entries.length > 1">
+            <button
+              type="button"
+              data-testid="export-all"
+              class="mt-2 w-full rounded-md border border-accent py-2 text-sm font-semibold text-accent hover:bg-accent hover:text-black disabled:opacity-40"
+              :disabled="disabled"
+              @click="library.exportAll({ longEdge, quality: quality / 100 })"
+            >
+              {{ batch.running ? `書き出しています… ${batch.done}/${batch.total}` : `すべて書き出す（${entries.length}枚）` }}
+            </button>
+            <p v-if="batch.failed.length && !batch.running" class="mt-2 text-xs text-accent" role="alert">
+              書き出せなかった写真: {{ batch.failed.join('、') }}
+            </p>
+          </template>
         </form>
       </aside>
     </div>

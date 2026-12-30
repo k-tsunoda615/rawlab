@@ -1,7 +1,8 @@
 import { clampSetting } from './adjustments'
-import type { DevelopSettings } from './develop'
-import type { LocalMap } from './local'
-import type { SkyMap } from './sky'
+import type { DevelopSettings, LinearImage } from './develop'
+import { findLocal, type LocalMap } from './local'
+import { estimateNoise } from './noise'
+import { findSky, type SkyMap } from './sky'
 
 /** 写真を端末内で測った結果。描画と、自動の調整量に使う */
 export interface PhotoMaps {
@@ -10,6 +11,9 @@ export interface PhotoMaps {
   /** 描画する画像のノイズの大きさ */
   noise: number
 }
+
+/** 空の範囲・場所ごとの明るさ・ノイズを、表示する画像で測る */
+export const measureMaps = (image: LinearImage): PhotoMaps => ({ sky: findSky(image), local: findLocal(image), noise: estimateNoise(image) })
 
 const ramp = (value: number, from: number, to: number, max: number) =>
   Math.min(1, Math.max(0, (value - from) / (to - from))) * max

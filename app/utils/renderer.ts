@@ -101,6 +101,7 @@ uniform float uDehaze;
 uniform vec3 uAir;
 uniform sampler2D uCurve;
 uniform bool uHasCurve;
+uniform bool uClipWarning;
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2627, 0.6780, 0.0593);
@@ -182,7 +183,13 @@ void main() {
     c *= exp2(inSky * (max(uSkyAmount.x, 0.0) * pale * vec3(-1.0, -0.4, 0.0) + uSkyAmount.y));
   }
   vec3 shown = vec3(tone(c.r).g, tone(c.g).g, tone(c.b).g);
-  outColor = vec4(uHasCurve ? curve(shown) : shown, 1.0);
+  if (uHasCurve) shown = curve(shown);
+  // 画面で確かめるための印。白飛びは赤、黒つぶれは青で塗る。書き出しでは使わない
+  if (uClipWarning) {
+    if (max(shown.r, max(shown.g, shown.b)) >= 0.998) shown = vec3(1.0, 0.0, 0.0);
+    else if (max(shown.r, max(shown.g, shown.b)) <= 0.004) shown = vec3(0.0, 0.35, 1.0);
+  }
+  outColor = vec4(shown, 1.0);
 }`
 
 const compile = (gl: WebGL2RenderingContext, type: number, source: string) => {
@@ -243,6 +250,7 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
   gl.uniform1i(uniform('uLocal'), 3)
   gl.uniform1i(uniform('uCurve'), 5)
   const uHasCurve = uniform('uHasCurve')
+  const uClipWarning = uniform('uClipWarning')
   const uImage = uniform('uImage')
   const uInner = uniform('uInner')
   const uBalance = uniform('uBalance')
@@ -325,7 +333,9 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
     cleanedAmount = amount
   }
 
-  const render = (settings: DevelopSettings) => {
+  /** clipWarning は画面表示だけに使う。書き出しでは渡さない */
+  const render = (settings: DevelopSettings, { clipWarning = false }: { clipWarning?: boolean } = {}) => {
+    gl.uniform1i(uClipWarning, clipWarning ? 1 : 0)
     const denoise = noise > 0 ? settings.denoise / 100 : 0
     if (denoise > 0) clean(denoise)
     gl.uniform1i(uImage, denoise > 0 ? 4 : 0)

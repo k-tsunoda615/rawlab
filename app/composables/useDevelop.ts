@@ -4,11 +4,10 @@ import { emptyMeta, type MetaExportOptions, type PhotoMeta } from '~/utils/metad
 import { defaultSettings, estimateExposure, type DevelopSettings, type LinearImage } from '~/utils/develop'
 import { computeHistogram, type Histogram } from '~/utils/histogram'
 import type { Renderer } from '~/utils/renderer'
-import { findLocal } from '~/utils/local'
-import { naturalLook, type PhotoMaps } from '~/utils/natural'
+import { measureMaps, naturalLook, type PhotoMaps } from '~/utils/natural'
 import { estimateNoise } from '~/utils/noise'
-import { findSky } from '~/utils/sky'
 import { FULL, applyGeometry, defaultGeometry, isIdentity, type Geometry } from '~/utils/geometry'
+import type { PhotoState } from '~/utils/library'
 
 const PREVIEW_LONG_EDGE = 2048
 const HISTOGRAM_LONG_EDGE = 320
@@ -24,9 +23,6 @@ const saveBlob = (blob: Blob, name: string) => {
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
 }
-
-/** 空の範囲・場所ごとの明るさ・ノイズを、表示する画像で測る */
-const measure = (image: LinearImage): PhotoMaps => ({ sky: findSky(image), local: findLocal(image), noise: estimateNoise(image) })
 
 // 処理でメインスレッドが止まる前に、状態表示を画面へ反映させる
 const nextPaint = () => new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve)))
@@ -63,6 +59,8 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
   const status = ref<'idle' | 'loading' | 'exporting'>('idle')
   const error = ref('')
   const comparing = ref(false)
+  /** 白飛び・黒つぶれの部分に色を付けて表示する(画面だけ) */
+  const clipWarning = ref(false)
   const histogram = shallowRef<Histogram | null>(null)
   /** 書き出しでもプレビューと同じ範囲を使い、見た目を揃える */
   const maps = shallowRef<PhotoMaps | null>(null)
@@ -163,7 +161,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
       zoomRegion = key
       zoomSize.value = { width: width / ratio, height: height / ratio }
     }
-    zoomRenderer.render(comparing.value ? initial.value : { ...settings })
+    zoomRenderer.render(comparing.value ? initial.value : { ...settings }, { clipWarning: clipWarning.value && !comparing.value })
   }
 
   const draw = () => {
@@ -174,8 +172,8 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
         renderer.render(initial.value)
         copyBefore(canvas.value)
       }
-      renderer.render(comparing.value ? initial.value : { ...settings })
-      if (!comparing.value) updateHistogram(canvas.value)
+      renderer.render(comparing.value ? initial.value : { ...settings }, { clipWarning: clipWarning.value && !comparing.value })
+      if (!comparing.value && !clipWarning.value) updateHistogram(canvas.value)
       drawZoom()
     })
   }
@@ -222,7 +220,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
     if (!base || !photo.value) return
     const shown = editingCrop.value ? { ...geometry, crop: { ...FULL } } : { ...geometry, crop: { ...geometry.crop } }
     preview = applyGeometry(base, shown)
-    maps.value = measure(preview)
+    maps.value = measureMaps(preview)
     renderer?.load(preview)
     renderer?.setMaps(maps.value)
     beforeDirty = true
@@ -252,7 +250,11 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
     error.value = `${message}（${cause instanceof Error ? cause.message : String(cause)}）`
   }
 
-  const open = async (file: File) => {
+  /**
+   * 写真を開く。restore があれば保存していた調整・向き・メタ情報に戻し、
+   * paste があれば調整だけをその値にする(別の写真からの貼り付け)。
+   */
+  const open = async (file: File, { restore, paste }: { restore?: PhotoState | null, paste?: DevelopSettings | null } = {}) => {
     if (status.value !== 'idle') return
     status.value = 'loading'
     error.value = ''
@@ -270,18 +272,23 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
       const decoded = await decodeRaw(file)
       base = downscale(decoded.image, PREVIEW_LONG_EDGE)
       preview = base
-      maps.value = measure(preview)
+      maps.value = measureMaps(preview)
       photoNoise = estimateNoise(decoded.image)
-      initial.value = { ...defaultSettings(), exposure: estimateExposure(preview) }
+      initial.value = restore ? { ...restore.initial } : { ...defaultSettings(), exposure: estimateExposure(preview) }
       Object.assign(settings, initial.value)
       history.reset(initial.value)
+      if (restore || paste) {
+        Object.assign(settings, paste ?? restore!.settings)
+        history.commit({ ...settings })
+      }
       historyVersion.value++
+      if (restore) Object.assign(geometry, { ...restore.geometry, crop: { ...restore.geometry.crop } })
       // 作成者と著作権は写真をまたいで引き継ぐ。RAWに入っていればそちらを使う
       const { artist, copyright } = meta
       Object.assign(meta, decoded.meta, {
         artist: decoded.meta.artist || artist,
         copyright: decoded.meta.copyright || copyright,
-      })
+      }, restore?.meta ?? {})
       metaOptions.includeGps = false
       beforeDirty = true
       if (!renderer) setupRenderer()
@@ -313,7 +320,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
     try {
       const shape = { ...geometry, crop: { ...geometry.crop } }
       // 枠の編集中は全体を表示しているので、地図は切り抜いた範囲で測り直す
-      const exportMaps = editingCrop.value && base ? measure(applyGeometry(base, shape)) : maps.value
+      const exportMaps = editingCrop.value && base ? measureMaps(applyGeometry(base, shape)) : maps.value
       const blob = await exportJpeg(photo.value.image, { ...settings }, options, exportMaps, {
         values: { ...meta },
         options: { ...metaOptions },
@@ -356,6 +363,29 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
 
   const reset = () => apply(initial.value)
 
+  /** 今の写真の調整を保存できる形で取り出す */
+  const snapshot = (): PhotoState => ({
+    settings: { ...settings },
+    initial: { ...initial.value },
+    geometry: { ...geometry, crop: { ...geometry.crop } },
+    meta: { takenAt: meta.takenAt, title: meta.title, artist: meta.artist, copyright: meta.copyright },
+    savedAt: Date.now(),
+  })
+
+  /** 今の調整で描いた小さな画像。一覧に使う */
+  const captureThumbnail = () => new Promise<Blob | null>((resolve) => {
+    if (!preview || !renderer || !canvas.value) return resolve(null)
+    renderer.render({ ...settings })
+    const small = readSmall(canvas.value)
+    draw()
+    if (!small) return resolve(null)
+    const target = document.createElement('canvas')
+    target.width = small.width
+    target.height = small.height
+    target.getContext('2d')?.putImageData(small, 0, 0)
+    target.toBlob(resolve, 'image/jpeg', 0.8)
+  })
+
   const onLost = (event: Event) => event.preventDefault()
 
   onMounted(() => {
@@ -376,7 +406,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
     clearTimeout(histogramTimer)
     renderer?.dispose()
   })
-  watch([settings, comparing], draw)
+  watch([settings, comparing, clipWarning], draw)
   // 枠の編集中は全体を表示しているので、枠を動かしただけでは作り直さない
   watch(
     () => [geometry.quarter, geometry.angle, editingCrop.value, editingCrop.value || JSON.stringify(geometry.crop)],
@@ -390,7 +420,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
 
   return {
     settings, initial, photo, meta, metaOptions, status, error, comparing, histogram, hasSky,
-    geometry, editingCrop, zoom, zoomSize, preparing,
+    geometry, editingCrop, zoom, zoomSize, preparing, clipWarning, snapshot, captureThumbnail,
     canUndo, canRedo, undo, redo, open, save, apply, natural, curved, reset,
     toggleZoom, closeZoom, panZoom,
     hasGeometry: computed(() => !isIdentity(geometry)),
