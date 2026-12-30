@@ -1,3 +1,4 @@
+import { blur } from './blur'
 import type { LinearImage } from './develop'
 import { downscale } from './resample'
 
@@ -25,34 +26,6 @@ const DARKER_EV = 1.2
 // 水平線: 上下 HORIZON_SPAN 行の差が、横並びでそろってこれより暗くなる行
 const HORIZON_SPAN = 3
 const HORIZON_EV = -0.15
-
-/** 縦横それぞれの移動平均を2回かける */
-const blur = (source: Float32Array, width: number, height: number, radius: number) => {
-  let from = source
-  for (let pass = 0; pass < 2; pass++) {
-    for (const [length, lines, step, stride] of [[width, height, 1, width], [height, width, width, 1]] as const) {
-      const to = new Float32Array(from.length)
-      for (let line = 0; line < lines; line++) {
-        const base = line * stride
-        let sum = 0
-        let count = 0
-        for (let i = -radius; i < length; i++) {
-          if (i + radius < length) {
-            sum += from[base + (i + radius) * step]!
-            count++
-          }
-          if (i - radius - 1 >= 0) {
-            sum -= from[base + (i - radius - 1) * step]!
-            count--
-          }
-          if (i >= 0) to[base + i * step] = sum / count
-        }
-      }
-      from = to
-    }
-  }
-  return from
-}
 
 export const findSky = (image: LinearImage): SkyMap => {
   const { width, height, data } = downscale(image, LONG_EDGE)

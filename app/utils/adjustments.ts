@@ -5,7 +5,7 @@ export type SettingKey = keyof DevelopSettings
 export interface Adjustment {
   key: SettingKey
   label: string
-  group: 'light' | 'color' | 'sky' | 'band'
+  group: 'light' | 'color' | 'clean' | 'sky' | 'band'
   min: number
   max: number
   step: number
@@ -16,12 +16,15 @@ export interface Adjustment {
 /** スライダー・変更点・言葉での調整で共用する、各調整の名前と範囲 */
 export const ADJUSTMENTS: readonly Adjustment[] = [
   { key: 'exposure', label: '露出', group: 'light', min: -5, max: 5, step: 0.05 },
+  { key: 'balance', label: '明暗のバランス', group: 'light', min: 0, max: 100, step: 1 },
   { key: 'highlights', label: 'ハイライト', group: 'light', min: -100, max: 100, step: 1 },
   { key: 'shadows', label: 'シャドウ', group: 'light', min: -100, max: 100, step: 1 },
   { key: 'contrast', label: 'コントラスト', group: 'light', min: -100, max: 100, step: 1 },
   { key: 'temperature', label: '色温度', group: 'color', min: -100, max: 100, step: 1, track: '#5b8fd6, #777, #dba03f' },
   { key: 'tint', label: '色かぶり', group: 'color', min: -100, max: 100, step: 1, track: '#57a65c, #777, #c25fb4' },
   { key: 'saturation', label: '彩度', group: 'color', min: -100, max: 100, step: 1 },
+  { key: 'dehaze', label: 'かすみ除去', group: 'clean', min: 0, max: 100, step: 1 },
+  { key: 'denoise', label: 'ノイズ除去', group: 'clean', min: 0, max: 100, step: 1 },
   { key: 'skyBlue', label: '空の青さ', group: 'sky', min: -100, max: 100, step: 1, track: '#777, #3f7fd9' },
   { key: 'skyLuminance', label: '空の明るさ', group: 'sky', min: -100, max: 100, step: 1 },
   { key: 'blueSaturation', label: '青の鮮やかさ', group: 'band', min: -100, max: 100, step: 1, track: '#777, #3f7fd9' },

@@ -3,7 +3,8 @@ import { buildExif, insertExif } from './exif'
 import type { MetaExportOptions, PhotoMeta } from './metadata'
 import { createRenderer } from './renderer'
 import { downscale } from './resample'
-import type { SkyMap } from './sky'
+import type { PhotoMaps } from './natural'
+import { estimateNoise } from './noise'
 
 const TILE = 2048
 
@@ -12,7 +13,7 @@ export const exportJpeg = async (
   source: LinearImage,
   settings: DevelopSettings,
   { longEdge, quality }: { longEdge: number, quality: number },
-  sky: SkyMap | null,
+  maps: PhotoMaps | null,
   meta?: { values: PhotoMeta, options: MetaExportOptions },
 ) => {
   const image = downscale(source, longEdge)
@@ -25,7 +26,8 @@ export const exportJpeg = async (
   const tile = document.createElement('canvas')
   const renderer = createRenderer(tile)
   try {
-    renderer.setSky(sky)
+    // ノイズの大きさは縮小で変わるので、書き出す大きさで測り直す
+    renderer.setMaps(maps && { ...maps, noise: settings.denoise ? estimateNoise(image) : 0 })
     for (let y = 0; y < image.height; y += TILE) {
       for (let x = 0; x < image.width; x += TILE) {
         renderer.load(image, {

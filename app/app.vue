@@ -5,7 +5,7 @@ import type { ViewMode } from '~/components/PhotoStage.vue'
 const stage = useTemplateRef<{ canvas: HTMLCanvasElement | null, before: HTMLCanvasElement | null }>('stage')
 const {
   settings, initial, photo, meta, metaOptions, status, error, comparing, histogram, hasSky,
-  canUndo, canRedo, undo, redo, open, save, apply, reset,
+  canUndo, canRedo, undo, redo, open, save, apply, natural, reset,
 } = useDevelop(computed(() => stage.value?.canvas), computed(() => stage.value?.before))
 
 const longEdge = ref(4096)
@@ -22,10 +22,17 @@ const VIEWS: { value: ViewMode, label: string, hint: string }[] = [
 ]
 const lightAdjustments = ADJUSTMENTS.filter(a => a.group === 'light')
 const colorAdjustments = ADJUSTMENTS.filter(a => a.group === 'color')
-const skyAdjustments = ADJUSTMENTS.filter(a => a.group === 'sky')
-const bandAdjustments = ADJUSTMENTS.filter(a => a.group === 'band')
 
 const changes = computed(() => diffSettings(initial.value, { ...settings }))
+// 細かい調整は折りたたみ、変えた件数だけを見せる
+const detailGroups = computed(() => ([
+  { group: 'clean', title: 'かすみとノイズ', note: 'ノイズ除去の効果は、縮小した画面では分かりにくく、元のサイズで書き出すとよく分かります。' },
+  { group: 'sky', title: '空', note: photo.value && !hasSky.value ? 'この写真では空を見つけられませんでした。' : '' },
+  { group: 'band', title: '色ごと', note: '青は空や海、緑は草木、オレンジは肌や砂に効きます。' },
+] as const).map((g) => {
+  const items = ADJUSTMENTS.filter(a => a.group === g.group)
+  return { ...g, items, changed: changes.value.filter(c => items.some(a => a.key === c.key)).length }
+}))
 const revert = (key: SettingKey) => apply({ ...settings, [key]: initial.value[key] })
 
 const outputSize = computed(() => {
@@ -202,7 +209,19 @@ onBeforeUnmount(() => {
 
         <div v-show="tab === 'adjust'" class="min-h-0 flex-1 space-y-6 overflow-y-auto p-5" role="tabpanel">
           <HistogramView :histogram="photo ? histogram : null" />
+          <div>
+            <button
+              type="button"
+              class="w-full rounded-md border border-accent py-2 font-semibold text-accent hover:bg-accent hover:text-black disabled:opacity-40"
+              :disabled="disabled"
+              @click="apply(natural())"
+            >
+              目で見た印象に近づける
+            </button>
+            <p class="mt-2 text-xs text-dim">明暗差・かすみ・ノイズ・空の色を、写真に合わせてまとめて整えます。</p>
+          </div>
           <AskAdjust
+            :natural="natural"
             :settings="settings"
             :initial="initial"
             :histogram="histogram"
@@ -244,38 +263,27 @@ onBeforeUnmount(() => {
               :disabled="disabled"
             />
           </section>
-          <section class="space-y-3 border-t border-line pt-5" aria-labelledby="sky">
-            <h2 id="sky" class="font-semibold">空</h2>
-            <p v-if="photo && !hasSky" class="text-sm text-dim">この写真では空を見つけられませんでした。</p>
-            <AdjustSlider
-              v-for="a in skyAdjustments"
-              :key="a.key"
-              v-model="settings[a.key]"
-              :label="a.label"
-              :min="a.min"
-              :max="a.max"
-              :step="a.step"
-              :track="a.track"
-              :initial="initial[a.key]"
-              :disabled="disabled || !hasSky"
-            />
-          </section>
-          <section class="space-y-3 border-t border-line pt-5" aria-labelledby="band">
-            <h2 id="band" class="font-semibold">色ごと</h2>
-            <p class="text-sm text-dim">青は空や海、緑は草木、オレンジは肌や砂に効きます。</p>
-            <AdjustSlider
-              v-for="a in bandAdjustments"
-              :key="a.key"
-              v-model="settings[a.key]"
-              :label="a.label"
-              :min="a.min"
-              :max="a.max"
-              :step="a.step"
-              :track="a.track"
-              :initial="initial[a.key]"
-              :disabled="disabled"
-            />
-          </section>
+          <details v-for="g in detailGroups" :key="g.title" class="border-t border-line pt-5">
+            <summary class="cursor-pointer font-semibold">
+              {{ g.title }}
+              <span v-if="g.changed" class="ml-1 text-sm font-normal text-accent">{{ g.changed }}件変更</span>
+            </summary>
+            <div class="mt-3 space-y-3">
+              <p v-if="g.note" class="text-sm text-dim">{{ g.note }}</p>
+              <AdjustSlider
+                v-for="a in g.items"
+                :key="a.key"
+                v-model="settings[a.key]"
+                :label="a.label"
+                :min="a.min"
+                :max="a.max"
+                :step="a.step"
+                :track="a.track"
+                :initial="initial[a.key]"
+                :disabled="disabled || (a.group === 'sky' && !hasSky)"
+              />
+            </div>
+          </details>
           <section class="space-y-2 border-t border-line pt-5" aria-labelledby="changes">
             <h2 id="changes" class="font-semibold">変更点</h2>
             <ChangeList v-if="changes.length" :changes="changes" revertable :disabled="disabled" @revert="revert" />

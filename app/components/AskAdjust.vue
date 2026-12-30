@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { SettingChange } from '~/utils/adjustments'
-import { buildAskRequest, remoteProvider, withoutSky, type AskProvider, type AskRequest } from '~/utils/askAdjust'
+import { buildAskRequest, isNaturalRequest, remoteProvider, withoutSky, type AskProvider, type AskRequest } from '~/utils/askAdjust'
 import type { DevelopSettings } from '~/utils/develop'
 import { summarizeHistogram, type Histogram } from '~/utils/histogram'
 
@@ -9,6 +9,8 @@ const props = withDefaults(defineProps<{
   initial: DevelopSettings
   histogram: Histogram | null
   hasSky?: boolean
+  /** 「目で見た感じに」とだけ頼まれたときの設定。写真を測って決めるので、Claudeには聞かない */
+  natural?: () => DevelopSettings
   disabled?: boolean
   provider?: AskProvider
 }>(), { provider: remoteProvider() })
@@ -26,7 +28,8 @@ const last = shallowRef<{
   reasons: string[]
   source: 'claude' | 'local'
   notice?: string
-  request: AskRequest
+  /** Claudeに送った内容。送っていなければ null */
+  request: AskRequest | null
 } | null>(null)
 const showRequest = ref(false)
 
@@ -41,11 +44,14 @@ const ask = async (instruction = text.value) => {
       props.histogram ? summarizeHistogram(props.histogram) : null,
     )
     const before = { ...props.settings }
-    const answer = await props.provider(request)
+    const measured = props.natural && isNaturalRequest(request.instruction)
+    const answer = props.natural && measured
+      ? { settings: props.natural(), reasons: ['写真の明暗差・かすみ・ノイズを測り、目で見た印象に近づける'], source: 'local' as const }
+      : await props.provider(request)
     const proposal = props.hasSky ? answer : { ...answer, ...withoutSky(answer, before) }
     const changes = diffSettings(before, proposal.settings)
     last.value = {
-      instruction: request.instruction, before, changes, request,
+      instruction: request.instruction, before, changes, request: measured ? null : request,
       reasons: proposal.reasons, source: proposal.source, notice: proposal.notice,
     }
     if (changes.length) emit('apply', proposal.settings)
@@ -108,7 +114,8 @@ const undoLast = () => {
         </p>
         <ChangeList :changes="last.changes" />
         <div class="flex items-center justify-between pt-1">
-          <button type="button" class="text-xs text-dim underline-offset-2 hover:text-ink hover:underline" @click="showRequest = !showRequest">
+          <span v-if="!last.request" class="text-xs whitespace-nowrap text-dim">送信なし</span>
+          <button v-else type="button" class="text-xs text-dim underline-offset-2 hover:text-ink hover:underline" @click="showRequest = !showRequest">
             {{ showRequest ? '送った内容を閉じる' : '送った内容を見る' }}
           </button>
           <div class="flex gap-2">
@@ -116,7 +123,7 @@ const undoLast = () => {
             <button type="button" class="rounded-md border border-line px-2 py-1 text-sm hover:bg-line" :disabled="disabled" @click="undoLast">取り消す</button>
           </div>
         </div>
-        <pre v-if="showRequest" class="max-h-48 overflow-auto rounded bg-panel p-2 text-[11px] leading-snug text-dim">{{ JSON.stringify(last.request, null, 1) }}</pre>
+        <pre v-if="showRequest && last.request" class="max-h-48 overflow-auto rounded bg-panel p-2 text-[11px] leading-snug text-dim">{{ JSON.stringify(last.request, null, 1) }}</pre>
       </template>
       <template v-else>
         <p class="text-sm text-dim">

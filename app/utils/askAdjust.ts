@@ -48,6 +48,12 @@ interface Rule {
   deltas: Deltas
 }
 
+const NATURAL = /(目|肉眼)で見た|見た目(に|の|どお|通)|見たまま|自然な感じ/
+
+/** 「目で見た感じにして」だけの指示か。ほかの要望が混ざっていれば false */
+export const isNaturalRequest = (instruction: string) =>
+  /^(もっと)?((目|肉眼)で見た|見た目どおり|見た目通り|見たまま)(の|に|みたいな|ような)?(感じ|印象|雰囲気|とおり|通り|まま|色)?(に近く|に近づけ|に寄せ|で|に|っぽく)?(して|してください|て|てください|お願いします)?[。！!]?$/.test(instruction.trim())
+
 const SKY_PART = /空(を|が|の|は|だけ)[^、。]*(青|濃|鮮やか|あざやか|色)|青空/
 const BLUE_PART = /(海|水面|青)(を|が|の|は)[^、。]*(青|濃|鮮やか|あざやか|色)/
 const SKY_OR_BLUE = new RegExp(`${SKY_PART.source}|${BLUE_PART.source}`)
@@ -71,14 +77,16 @@ const RULES: Rule[] = [
   { pattern: /空(を|が|の|は|だけ)[^、。]*(暗|落と)/, reason: '空を暗く', deltas: { skyLuminance: -25 } },
   { pattern: BLUE_PART, unless: SKY_PART, reason: '海などの青を濃く', deltas: { blueSaturation: 40, blueLuminance: -20 } },
   { pattern: GREEN_PART, reason: '草木の緑を濃く', deltas: { greenSaturation: 35, greenLuminance: -10 } },
-  { pattern: /(目|肉眼)で見た|見た目(に|の|どお|通)|見たまま|自然な感じ/, reason: '見た目に近く(明暗差を縮め、メリハリと色を補う)', deltas: { highlights: -25, shadows: 20, contrast: 20, saturation: 12 } },
+  { pattern: NATURAL, reason: '見た目に近く(場所ごとの明暗差を縮め、メリハリと色を補う)', deltas: { balance: 40, contrast: 10, saturation: 8 } },
+  { pattern: /(かすみ|霞|霞み|もや|モヤ|靄)[^、。]*(取|消|除|減|なく|抜)|かすみ除去/, reason: 'かすみを取る', deltas: { dehaze: 40 } },
+  { pattern: /(ノイズ|ざらつき|ザラつき|ざらざら)[^、。]*(取|消|除|減|なく|抑)|ノイズ除去/, reason: 'ノイズを取る', deltas: { denoise: 50 } },
   { pattern: /鮮やか|あざやか|カラフル|彩度(を|が)?(上げ|強|高)|色を(濃く|強く|出)|色が薄/, unless: new RegExp(`${SKY_PART.source}|${BLUE_PART.source}|${GREEN_PART.source}`), reason: '色を鮮やかに', deltas: { saturation: 20 } },
   { pattern: /落ち着|渋く|淡く|くすみ|彩度(を|が)?(下げ|弱|低)|色を(薄く|弱く|抑え)|派手すぎ|色が濃すぎ/, reason: '色を控えめに', deltas: { saturation: -20 } },
   { pattern: /夕焼け|夕日|ゴールデン/, reason: '夕焼けらしく(暖かく、少し鮮やかに)', deltas: { temperature: 25, saturation: 10, highlights: -10 } },
   { pattern: /透明感|爽やか|さわやか/, reason: '透明感(明るく、軽く、少し涼しく)', deltas: { exposure: 0.25, contrast: -10, highlights: -15, shadows: 15, temperature: -8 } },
   { pattern: /フィルム(風|っぽ|調)|レトロ|ノスタルジ/, reason: 'フィルム風(柔らかく、色を控えめに、少し暖かく)', deltas: { contrast: -15, saturation: -15, shadows: 10, temperature: 6 } },
   { pattern: /ドラマチック|劇的|重厚/, reason: 'ドラマチック(メリハリと空の階調)', deltas: { contrast: 25, highlights: -40, shadows: 20, saturation: 10 } },
-  { pattern: /hdr|HDR|階調を(出|残)|全体の階調/, reason: '明暗差を縮める', deltas: { highlights: -50, shadows: 40 } },
+  { pattern: /hdr|HDR|階調を(出|残)|全体の階調/, reason: '明暗差を縮める', deltas: { balance: 60 } },
 ]
 
 const NAMES: [RegExp, SettingKey][] = [
@@ -91,6 +99,9 @@ const NAMES: [RegExp, SettingKey][] = [
   [/緑の明るさ/, 'greenLuminance'],
   [/オレンジの鮮やかさ/, 'orangeSaturation'],
   [/オレンジの明るさ/, 'orangeLuminance'],
+  [/明暗(の)?バランス/, 'balance'],
+  [/かすみ(除去)?/, 'dehaze'],
+  [/ノイズ(除去)?/, 'denoise'],
   [/ハイライト/, 'highlights'],
   [/シャドウ|シャドー/, 'shadows'],
   [/コントラスト/, 'contrast'],

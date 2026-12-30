@@ -2,7 +2,10 @@ import { emptyMeta, type MetaExportOptions, type PhotoMeta } from '~/utils/metad
 import { defaultSettings, estimateExposure, type DevelopSettings, type LinearImage } from '~/utils/develop'
 import { computeHistogram, type Histogram } from '~/utils/histogram'
 import type { Renderer } from '~/utils/renderer'
-import { findSky, type SkyMap } from '~/utils/sky'
+import { findLocal } from '~/utils/local'
+import { naturalLook, type PhotoMaps } from '~/utils/natural'
+import { estimateNoise } from '~/utils/noise'
+import { findSky } from '~/utils/sky'
 
 const PREVIEW_LONG_EDGE = 2048
 const HISTOGRAM_LONG_EDGE = 320
@@ -34,8 +37,10 @@ export const useDevelop = (
   const comparing = ref(false)
   const histogram = shallowRef<Histogram | null>(null)
   /** 書き出しでもプレビューと同じ範囲を使い、見た目を揃える */
-  const sky = shallowRef<SkyMap | null>(null)
-  const hasSky = computed(() => !!sky.value?.coverage)
+  const maps = shallowRef<PhotoMaps | null>(null)
+  const hasSky = computed(() => !!maps.value?.sky.coverage)
+  /** 元の大きさの写真のノイズ。縮小したプレビューでは目立たないため別に測る */
+  let photoNoise = 0
 
   let renderer: Renderer | null = null
   let preview: LinearImage | null = null
@@ -114,7 +119,7 @@ export const useDevelop = (
     renderer = createRenderer(canvas.value)
     if (preview) {
       renderer.load(preview)
-      renderer.setSky(sky.value)
+      renderer.setMaps(maps.value)
       beforeDirty = true
       draw()
     }
@@ -132,13 +137,14 @@ export const useDevelop = (
     // 前の写真を先に手放し、2枚分のメモリを同時に使わない
     photo.value = null
     preview = null
-    sky.value = null
+    maps.value = null
     histogram.value = null
     await nextPaint()
     try {
       const decoded = await decodeRaw(file)
       preview = downscale(decoded.image, PREVIEW_LONG_EDGE)
-      sky.value = findSky(preview)
+      maps.value = { sky: findSky(preview), local: findLocal(preview), noise: estimateNoise(preview) }
+      photoNoise = estimateNoise(decoded.image)
       initial.value = { ...defaultSettings(), exposure: estimateExposure(preview) }
       Object.assign(settings, initial.value)
       history.reset(initial.value)
@@ -154,7 +160,7 @@ export const useDevelop = (
       if (!renderer) setupRenderer()
       else {
         renderer.load(preview)
-        renderer.setSky(sky.value)
+        renderer.setMaps(maps.value)
       }
       photo.value = { name: file.name, image: decoded.image, preview: { width: preview.width, height: preview.height } }
       draw()
@@ -173,7 +179,7 @@ export const useDevelop = (
     error.value = ''
     await nextPaint()
     try {
-      const blob = await exportJpeg(photo.value.image, { ...settings }, options, sky.value, {
+      const blob = await exportJpeg(photo.value.image, { ...settings }, options, maps.value, {
         values: { ...meta },
         options: { ...metaOptions },
       })
@@ -193,6 +199,9 @@ export const useDevelop = (
     Object.assign(settings, next)
     commitNow()
   }
+
+  /** 目で見た印象に近づけた設定。写真がなければ今のまま */
+  const natural = () => (maps.value ? naturalLook({ ...settings }, maps.value, photoNoise) : { ...settings })
 
   const reset = () => apply(initial.value)
 
@@ -222,6 +231,6 @@ export const useDevelop = (
 
   return {
     settings, initial, photo, meta, metaOptions, status, error, comparing, histogram, hasSky,
-    canUndo, canRedo, undo, redo, open, save, apply, reset,
+    canUndo, canRedo, undo, redo, open, save, apply, natural, reset,
   }
 }

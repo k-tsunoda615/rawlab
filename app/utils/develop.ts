@@ -3,10 +3,15 @@ export interface DevelopSettings {
   exposure: number
   temperature: number
   tint: number
+  /** 場所ごとの明暗差を縮める量(0〜100)。部分ごとのメリハリは残す */
+  balance: number
   highlights: number
   shadows: number
   contrast: number
   saturation: number
+  /** かすみ・ノイズを取る強さ(0〜100) */
+  dehaze: number
+  denoise: number
   /** 自動で見つけた空だけに効く青さと明るさ */
   skyBlue: number
   skyLuminance: number
@@ -23,10 +28,13 @@ export const defaultSettings = (): DevelopSettings => ({
   exposure: 0,
   temperature: 0,
   tint: 0,
+  balance: 0,
   highlights: 0,
   shadows: 0,
   contrast: 0,
   saturation: 0,
+  dehaze: 0,
+  denoise: 0,
   skyBlue: 0,
   skyLuminance: 0,
   blueSaturation: 0,
@@ -67,7 +75,7 @@ export const LUT_SIZE = 1024
 export const LUT_MIN_EV = -14
 export const LUT_MAX_EV = 6
 
-const MIDDLE_GRAY = 0.18
+export const MIDDLE_GRAY = 0.18
 const BASE_CONTRAST = 1.15
 const SHOULDER_START = 0.6
 // 最暗部のノイズが浮いて黒が濁るのを抑える
