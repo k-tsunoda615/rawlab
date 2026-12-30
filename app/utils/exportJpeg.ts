@@ -1,5 +1,6 @@
 import type { DevelopSettings, LinearImage } from './develop'
 import { buildExif, insertExif } from './exif'
+import { applyGeometry, geometrySize, isIdentity, type Geometry } from './geometry'
 import type { MetaExportOptions, PhotoMeta } from './metadata'
 import { createRenderer } from './renderer'
 import { downscale } from './resample'
@@ -8,6 +9,18 @@ import { estimateNoise } from './noise'
 
 const TILE = 2048
 
+/**
+ * 向きと切り抜きをかけ、長辺を longEdge 以下にした画像を作る。
+ * 先に縮小してから向きを変えるので、元のサイズの写真をもう1枚作らずに済む。
+ */
+export const fitGeometry = (source: LinearImage, geometry: Geometry | undefined, longEdge: number) => {
+  if (!geometry || isIdentity(geometry)) return downscale(source, longEdge)
+  const out = geometrySize(source.width, source.height, geometry)
+  const factor = Math.min(1, longEdge / Math.max(out.width, out.height))
+  const base = factor < 1 ? downscale(source, Math.round(Math.max(source.width, source.height) * factor)) : source
+  return applyGeometry(base, geometry)
+}
+
 /** GPUの上限を超えないよう、タイルに分けて描画してからJPEGにする */
 export const exportJpeg = async (
   source: LinearImage,
@@ -15,8 +28,9 @@ export const exportJpeg = async (
   { longEdge, quality }: { longEdge: number, quality: number },
   maps: PhotoMaps | null,
   meta?: { values: PhotoMeta, options: MetaExportOptions },
+  geometry?: Geometry,
 ) => {
-  const image = downscale(source, longEdge)
+  const image = fitGeometry(source, geometry, longEdge)
   const output = document.createElement('canvas')
   output.width = image.width
   output.height = image.height

@@ -79,6 +79,25 @@ try {
   await page.screenshot({ path: `${out}/info.png` })
   await page.getByRole('tab', { name: '調整' }).click()
   await page.keyboard.press('ControlOrMeta+z')
+
+  // 等倍表示、回転と切り抜き
+  await page.getByRole('button', { name: '等倍', exact: true }).click()
+  await page.getByRole('img', { name: /（等倍）/ }).waitFor({ timeout: 60_000 })
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `${out}/zoom.png` })
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: '切り抜き' }).click()
+  await page.getByRole('button', { name: /右に90°/ }).click()
+  await page.getByRole('radio', { name: '1:1' }).click()
+  await page.getByRole('slider', { name: '傾き補正' }).fill('2.5')
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: `${out}/crop.png` })
+  await page.getByRole('tab', { name: '調整' }).click()
+  await page.waitForTimeout(500)
+  await exportTo(`${out}/cropped.jpg`)
+  await page.getByRole('tab', { name: '切り抜き' }).click()
+  await page.getByRole('button', { name: '向きと切り抜きを元に戻す' }).click()
+  await page.getByRole('tab', { name: '調整' }).click()
   for (const [label, value] of [['ハイライト', -80], ['シャドウ', 60], ['色温度', 40], ['彩度', 20]]) {
     await page.getByRole('slider', { name: label }).fill(String(value))
   }
