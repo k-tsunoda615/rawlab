@@ -8,11 +8,14 @@ import { findLocal } from '~/utils/local'
 import { naturalLook, type PhotoMaps } from '~/utils/natural'
 import { estimateNoise } from '~/utils/noise'
 import { findSky } from '~/utils/sky'
+import { FULL, applyGeometry, defaultGeometry, isIdentity, type Geometry } from '~/utils/geometry'
 
 const PREVIEW_LONG_EDGE = 2048
 const HISTOGRAM_LONG_EDGE = 320
 const HISTOGRAM_INTERVAL = 90
 const HISTORY_DELAY = 350
+/** 等倍表示で一度に描く大きさの上限。GPUの上限と書き出しのタイルに合わせる */
+const ZOOM_TILE = 2048
 
 const saveBlob = (blob: Blob, name: string) => {
   const link = document.createElement('a')
@@ -22,16 +25,39 @@ const saveBlob = (blob: Blob, name: string) => {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
 }
 
+/** 空の範囲・場所ごとの明るさ・ノイズを、表示する画像で測る */
+const measure = (image: LinearImage): PhotoMaps => ({ sky: findSky(image), local: findLocal(image), noise: estimateNoise(image) })
+
 // 処理でメインスレッドが止まる前に、状態表示を画面へ反映させる
 const nextPaint = () => new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve)))
 
-export const useDevelop = (
-  canvas: Readonly<Ref<HTMLCanvasElement | null | undefined>>,
-  beforeCanvas: Readonly<Ref<HTMLCanvasElement | null | undefined>>,
-) => {
+export interface StageCanvases {
+  canvas: Readonly<Ref<HTMLCanvasElement | null | undefined>>
+  before: Readonly<Ref<HTMLCanvasElement | null | undefined>>
+  zoom: Readonly<Ref<HTMLCanvasElement | null | undefined>>
+  /** 写真を表示する場所の大きさ(CSSピクセル) */
+  box: Readonly<Ref<{ width: number, height: number } | null | undefined>>
+}
+
+export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box }: StageCanvases) => {
   const settings = reactive<DevelopSettings>(defaultSettings())
   const initial = ref<DevelopSettings>(defaultSettings())
-  const photo = shallowRef<{ name: string, image: LinearImage, preview: { width: number, height: number } } | null>(null)
+  const photo = shallowRef<{
+    name: string
+    /** カメラ推奨の範囲で切り抜いた、元の大きさの画像 */
+    image: LinearImage
+    /** 表示中のプレビューの大きさ(向きと切り抜きをかけた後) */
+    preview: { width: number, height: number }
+    /** カメラ推奨の範囲で切り抜く前の大きさ。切り抜いていなければ null */
+    uncropped: { width: number, height: number } | null
+  } | null>(null)
+  /** 向きと切り抜き。調整の取り消しとは別に持つ */
+  const geometry = reactive<Geometry>(defaultGeometry())
+  /** 切り抜きの枠を編集している間は、切り抜く前の全体を表示する */
+  const editingCrop = ref(false)
+  const zoom = reactive({ active: false, x: 0.5, y: 0.5 })
+  const zoomSize = ref<{ width: number, height: number } | null>(null)
+  const preparing = ref('')
   const meta = reactive<PhotoMeta>(emptyMeta())
   const metaOptions = reactive<MetaExportOptions>({ include: true, includeGps: false })
   const status = ref<'idle' | 'loading' | 'exporting'>('idle')
@@ -45,6 +71,8 @@ export const useDevelop = (
   let photoNoise = 0
 
   let renderer: Renderer | null = null
+  /** 縮小しただけの画像。向きと切り抜きはここからかけ直す */
+  let base: LinearImage | null = null
   let preview: LinearImage | null = null
   let frame = 0
   let beforeDirty = true
@@ -107,6 +135,37 @@ export const useDevelop = (
     beforeDirty = false
   }
 
+  // 等倍表示。元の大きさの画像から、画面に見えている部分だけを同じ描画器で描く
+  let zoomRenderer: Renderer | null = null
+  let zoomImage: LinearImage | null = null
+  let zoomRegion = ''
+  let zoomMapsSet = false
+
+  const drawZoom = () => {
+    const target = zoomCanvas.value
+    if (!zoom.active || !zoomImage || !target || !maps.value) return
+    if (!zoomRenderer) zoomRenderer = createRenderer(target)
+    if (!zoomMapsSet) {
+      // ノイズは元の大きさで測った値を使う
+      zoomRenderer.setMaps({ ...maps.value, noise: photoNoise })
+      zoomMapsSet = true
+      zoomRegion = ''
+    }
+    const ratio = globalThis.devicePixelRatio || 1
+    const view = box.value ?? { width: 800, height: 600 }
+    const width = Math.max(1, Math.min(ZOOM_TILE, zoomImage.width, Math.round(view.width * ratio)))
+    const height = Math.max(1, Math.min(ZOOM_TILE, zoomImage.height, Math.round(view.height * ratio)))
+    const x = Math.round(Math.min(zoomImage.width - width, Math.max(0, zoom.x * zoomImage.width - width / 2)))
+    const y = Math.round(Math.min(zoomImage.height - height, Math.max(0, zoom.y * zoomImage.height - height / 2)))
+    const key = `${x},${y},${width},${height}`
+    if (key !== zoomRegion) {
+      zoomRenderer.load(zoomImage, { x, y, width, height })
+      zoomRegion = key
+      zoomSize.value = { width: width / ratio, height: height / ratio }
+    }
+    zoomRenderer.render(comparing.value ? initial.value : { ...settings })
+  }
+
   const draw = () => {
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => {
@@ -117,7 +176,64 @@ export const useDevelop = (
       }
       renderer.render(comparing.value ? initial.value : { ...settings })
       if (!comparing.value) updateHistogram(canvas.value)
+      drawZoom()
     })
+  }
+
+  const closeZoom = () => {
+    zoom.active = false
+    zoomImage = null
+    zoomRegion = ''
+    zoomSize.value = null
+  }
+
+  /** 等倍表示にする。point は表示中の写真の上の位置(0〜1) */
+  const openZoom = async (point?: { x: number, y: number }) => {
+    if (!photo.value || status.value !== 'idle' || editingCrop.value) return
+    if (point) Object.assign(zoom, point)
+    if (!zoomImage) {
+      preparing.value = '等倍表示を準備しています…'
+      await nextPaint()
+      try {
+        zoomImage = applyGeometry(photo.value.image, { ...geometry, crop: { ...geometry.crop } })
+      }
+      finally {
+        preparing.value = ''
+      }
+    }
+    zoom.active = true
+    zoomMapsSet = false
+    draw()
+  }
+
+  const toggleZoom = (point?: { x: number, y: number }) => (zoom.active ? closeZoom() : openZoom(point))
+
+  /** 等倍表示をドラッグした量(CSSピクセル)だけ動かす */
+  const panZoom = (dx: number, dy: number) => {
+    if (!zoomImage) return
+    const ratio = globalThis.devicePixelRatio || 1
+    zoom.x = Math.min(1, Math.max(0, zoom.x - (dx * ratio) / zoomImage.width))
+    zoom.y = Math.min(1, Math.max(0, zoom.y - (dy * ratio) / zoomImage.height))
+    draw()
+  }
+
+  /** 向きと切り抜きをかけ直してプレビューを作る。空・明るさ・ノイズの地図も、見えている範囲で測り直す */
+  const rebuildPreview = () => {
+    if (!base || !photo.value) return
+    const shown = editingCrop.value ? { ...geometry, crop: { ...FULL } } : { ...geometry, crop: { ...geometry.crop } }
+    preview = applyGeometry(base, shown)
+    maps.value = measure(preview)
+    renderer?.load(preview)
+    renderer?.setMaps(maps.value)
+    beforeDirty = true
+    closeZoom()
+    photo.value = { ...photo.value, preview: { width: preview.width, height: preview.height } }
+    draw()
+  }
+  let rebuildFrame = 0
+  const scheduleRebuild = () => {
+    cancelAnimationFrame(rebuildFrame)
+    rebuildFrame = requestAnimationFrame(rebuildPreview)
   }
 
   const setupRenderer = () => {
@@ -142,14 +258,19 @@ export const useDevelop = (
     error.value = ''
     // 前の写真を先に手放し、2枚分のメモリを同時に使わない
     photo.value = null
+    base = null
     preview = null
     maps.value = null
     histogram.value = null
+    closeZoom()
+    editingCrop.value = false
+    Object.assign(geometry, defaultGeometry())
     await nextPaint()
     try {
       const decoded = await decodeRaw(file)
-      preview = downscale(decoded.image, PREVIEW_LONG_EDGE)
-      maps.value = { sky: findSky(preview), local: findLocal(preview), noise: estimateNoise(preview) }
+      base = downscale(decoded.image, PREVIEW_LONG_EDGE)
+      preview = base
+      maps.value = measure(preview)
       photoNoise = estimateNoise(decoded.image)
       initial.value = { ...defaultSettings(), exposure: estimateExposure(preview) }
       Object.assign(settings, initial.value)
@@ -168,7 +289,12 @@ export const useDevelop = (
         renderer.load(preview)
         renderer.setMaps(maps.value)
       }
-      photo.value = { name: file.name, image: decoded.image, preview: { width: preview.width, height: preview.height } }
+      photo.value = {
+        name: file.name,
+        image: decoded.image,
+        preview: { width: preview.width, height: preview.height },
+        uncropped: decoded.uncropped,
+      }
       draw()
     }
     catch (cause) {
@@ -185,10 +311,13 @@ export const useDevelop = (
     error.value = ''
     await nextPaint()
     try {
-      const blob = await exportJpeg(photo.value.image, { ...settings }, options, maps.value, {
+      const shape = { ...geometry, crop: { ...geometry.crop } }
+      // 枠の編集中は全体を表示しているので、地図は切り抜いた範囲で測り直す
+      const exportMaps = editingCrop.value && base ? measure(applyGeometry(base, shape)) : maps.value
+      const blob = await exportJpeg(photo.value.image, { ...settings }, options, exportMaps, {
         values: { ...meta },
         options: { ...metaOptions },
-      })
+      }, shape)
       saveBlob(blob, `${photo.value.name.replace(/\.[^.]+$/, '')}.jpg`)
     }
     catch (cause) {
@@ -241,11 +370,19 @@ export const useDevelop = (
   })
   onBeforeUnmount(() => {
     cancelAnimationFrame(frame)
+    cancelAnimationFrame(rebuildFrame)
+    zoomRenderer?.dispose()
     clearTimeout(historyTimer)
     clearTimeout(histogramTimer)
     renderer?.dispose()
   })
   watch([settings, comparing], draw)
+  // 枠の編集中は全体を表示しているので、枠を動かしただけでは作り直さない
+  watch(
+    () => [geometry.quarter, geometry.angle, editingCrop.value, editingCrop.value || JSON.stringify(geometry.crop)],
+    scheduleRebuild,
+  )
+  watch(box, () => zoom.active && draw())
   watch(settings, () => {
     clearTimeout(historyTimer)
     historyTimer = setTimeout(commitNow, HISTORY_DELAY)
@@ -253,6 +390,9 @@ export const useDevelop = (
 
   return {
     settings, initial, photo, meta, metaOptions, status, error, comparing, histogram, hasSky,
+    geometry, editingCrop, zoom, zoomSize, preparing,
     canUndo, canRedo, undo, redo, open, save, apply, natural, curved, reset,
+    toggleZoom, closeZoom, panZoom,
+    hasGeometry: computed(() => !isIdentity(geometry)),
   }
 }

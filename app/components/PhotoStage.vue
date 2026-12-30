@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { NormalizedRect } from '~/utils/geometry'
+
 export type ViewMode = 'single' | 'split' | 'side'
 
 const props = defineProps<{
@@ -8,12 +10,25 @@ const props = defineProps<{
   /** 押している間の「調整前」表示 */
   comparing: boolean
   label: string
+  /** 等倍表示。zoomSize は等倍用canvasの画面上の大きさ(CSSピクセル) */
+  zoomed?: boolean
+  zoomSize?: { width: number, height: number } | null
+  /** 切り抜きの枠を出す。aspect は画素で見た縦横比 */
+  cropping?: boolean
+  aspect?: number | null
+}>()
+const crop = defineModel<NormalizedRect>('crop')
+const emit = defineEmits<{
+  /** 写真の上をダブルクリックした位置(0〜1) */
+  zoomAt: [point: { x: number, y: number }]
+  /** 等倍表示をドラッグした量(CSSピクセル) */
+  pan: [dx: number, dy: number]
 }>()
 
 const stage = useTemplateRef<HTMLDivElement>('stage')
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
 const before = useTemplateRef<HTMLCanvasElement>('before')
-defineExpose({ canvas, before })
+const zoom = useTemplateRef<HTMLCanvasElement>('zoom')
 
 const box = ref({ width: 0, height: 0 })
 let observer: ResizeObserver | null = null
@@ -24,6 +39,9 @@ onMounted(() => {
   if (stage.value) observer.observe(stage.value)
 })
 onBeforeUnmount(() => observer?.disconnect())
+defineExpose({ canvas, before, zoom, box })
+
+const shownMode = computed<ViewMode>(() => (props.cropping ? 'single' : props.mode))
 
 const GAP = 12
 
@@ -36,7 +54,7 @@ const fit = (width: number, height: number) => {
 /** 調整後(after)と調整前(before)の置き場所 */
 const layout = computed(() => {
   const { width, height } = box.value
-  if (props.mode === 'side') {
+  if (shownMode.value === 'side') {
     const across = fit((width - GAP) / 2, height)
     const stacked = fit(width, (height - GAP) / 2)
     const horizontal = across.width * across.height >= stacked.width * stacked.height
@@ -84,22 +102,71 @@ const onKey = (event: KeyboardEvent) => {
 
 const beforeStyle = computed(() => {
   const style: Record<string, string> = px(layout.value.before)
-  if (props.mode === 'split') style.clipPath = `inset(0 ${(1 - split.value) * 100}% 0 0)`
+  if (shownMode.value === 'split') style.clipPath = `inset(0 ${(1 - split.value) * 100}% 0 0)`
   return style
 })
-const showBefore = computed(() => !!props.size && props.mode !== 'single' && !props.comparing)
+const showBefore = computed(() => !!props.size && shownMode.value !== 'single' && !props.comparing && !props.zoomed)
+
+const onDoubleClick = (event: MouseEvent) => {
+  if (props.cropping) return
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  emit('zoomAt', { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height })
+}
+
+// 等倍表示はドラッグで動かす
+let panFrom: { x: number, y: number } | null = null
+const onPanDown = (event: PointerEvent) => {
+  panFrom = { x: event.clientX, y: event.clientY }
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+}
+const onPanMove = (event: PointerEvent) => {
+  if (!panFrom) return
+  emit('pan', event.clientX - panFrom.x, event.clientY - panFrom.y)
+  panFrom = { x: event.clientX, y: event.clientY }
+}
+const onPanKey = (event: KeyboardEvent) => {
+  const step = event.shiftKey ? 200 : 50
+  const moves: Record<string, [number, number]> = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }
+  const move = moves[event.key]
+  if (!move) return
+  event.preventDefault()
+  emit('pan', ...move)
+}
+const zoomStyle = computed(() => {
+  const size = props.zoomSize ?? { width: 0, height: 0 }
+  return px({ left: (box.value.width - size.width) / 2, top: (box.value.height - size.height) / 2, ...size })
+})
 </script>
 
 <template>
   <div ref="stage" class="relative h-full w-full select-none">
     <canvas
-      v-show="size"
+      v-show="size && !zoomed"
       ref="canvas"
       class="absolute"
       :style="px(layout.after)"
       role="img"
       :aria-label="label"
+      :title="cropping ? undefined : 'ダブルクリックで等倍表示'"
+      @dblclick="onDoubleClick"
     />
+    <canvas
+      v-show="size && zoomed"
+      ref="zoom"
+      class="absolute cursor-grab touch-none active:cursor-grabbing"
+      :style="zoomStyle"
+      role="img"
+      tabindex="0"
+      :aria-label="`${label}（等倍）。ドラッグか矢印キーで動かす`"
+      @pointerdown="onPanDown"
+      @pointermove="onPanMove"
+      @pointerup="panFrom = null"
+      @pointercancel="panFrom = null"
+      @keydown="onPanKey"
+    />
+    <div v-if="size && cropping && crop" class="absolute" :style="px(layout.after)">
+      <CropOverlay v-model="crop" :frame="layout.after" :aspect="aspect ?? null" />
+    </div>
     <canvas
       v-show="showBefore"
       ref="before"
@@ -107,8 +174,9 @@ const showBefore = computed(() => !!props.size && props.mode !== 'single' && !pr
       :style="beforeStyle"
       aria-hidden="true"
     />
-    <template v-if="size && !comparing">
-      <template v-if="mode === 'split'">
+    <span v-if="size && zoomed" class="tag" style="left: 8px; top: 8px">等倍{{ comparing ? '・調整前' : '' }}</span>
+    <template v-if="size && !comparing && !zoomed">
+      <template v-if="shownMode === 'split'">
         <div
           class="absolute z-10 w-8 -translate-x-1/2 cursor-ew-resize touch-none"
           :style="{ left: `${layout.after.left + layout.after.width * split}px`, top: `${layout.after.top}px`, height: `${layout.after.height}px` }"
@@ -132,13 +200,13 @@ const showBefore = computed(() => !!props.size && props.mode !== 'single' && !pr
         <span class="tag" :style="{ left: `${layout.after.left + 8}px`, top: `${layout.after.top + 8}px` }">調整前</span>
         <span class="tag" :style="{ left: `${layout.after.left + layout.after.width - 8}px`, top: `${layout.after.top + 8}px`, transform: 'translateX(-100%)' }">調整後</span>
       </template>
-      <template v-else-if="mode === 'side'">
+      <template v-else-if="shownMode === 'side'">
         <span class="tag" :style="{ left: `${layout.before.left + 8}px`, top: `${layout.before.top + 8}px` }">調整前</span>
         <span class="tag" :style="{ left: `${layout.after.left + 8}px`, top: `${layout.after.top + 8}px` }">調整後</span>
       </template>
     </template>
     <span
-      v-if="size && comparing"
+      v-if="size && comparing && !zoomed"
       class="tag"
       :style="{ left: `${layout.after.left + 8}px`, top: `${layout.after.top + 8}px` }"
     >調整前</span>

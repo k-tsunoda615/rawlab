@@ -5,6 +5,8 @@ const props = defineProps<{
   meta: PhotoMeta
   options: MetaExportOptions
   size: { width: number, height: number } | null
+  /** カメラ推奨の範囲で切り抜く前の大きさ */
+  uncropped?: { width: number, height: number } | null
   disabled?: boolean
 }>()
 
@@ -17,7 +19,7 @@ const rows = computed(() => {
     ['絞り', m.aperture > 0 && `f/${Number(m.aperture.toFixed(1))}`],
     ['シャッター速度', m.shutter > 0 && formatShutter(m.shutter)],
     ['ISO感度', m.iso > 0 && String(Math.round(m.iso))],
-    ['元の画素数', props.size && `${props.size.width}×${props.size.height}`],
+    ['元の画素数', props.size && `${props.size.width}×${props.size.height}${props.uncropped ? `（カメラ推奨の範囲。端を除く前は ${props.uncropped.width}×${props.uncropped.height}）` : ''}`],
   ].filter((row): row is [string, string] => !!row[1])
 })
 
