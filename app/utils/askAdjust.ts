@@ -42,9 +42,14 @@ type Deltas = Partial<Record<SettingKey, number>>
 
 interface Rule {
   pattern: RegExp
+  /** この言い回しがあるときは使わない(色を名指しした指示を、全体の調整にしない) */
+  unless?: RegExp
   reason: string
   deltas: Deltas
 }
+
+const BLUE_PART = /(空|海|水面|青)(を|が|の|は)[^、。]*(青|濃|鮮やか|あざやか|色)|青空/
+const GREEN_PART = /(緑|葉|草|木|森|芝)(を|が|の|は)[^、。]*(緑|濃|鮮やか|あざやか|色)/
 
 // 1回の指示で動かす標準の量。「少し」で半分、「かなり」で1.6倍
 const RULES: Rule[] = [
@@ -56,11 +61,14 @@ const RULES: Rule[] = [
   { pattern: /影を(締め|暗く|落と)|黒を締め|シャドウ(を|が)?(下げ|締め|暗く|落と)|引き締め/, reason: '暗い部分を締める', deltas: { shadows: -20 } },
   { pattern: /メリハリ|くっきり|はっきり|コントラスト(を|が)?(上げ|強|高)|硬く/, reason: 'コントラストを上げる', deltas: { contrast: 20 } },
   { pattern: /柔らか|やわらか|ふんわり|フラット|眠く|コントラスト(を|が)?(下げ|弱|低)/, reason: 'コントラストを下げる', deltas: { contrast: -20 } },
-  { pattern: /暖か|温か|あたたか|暖色|黄色く|オレンジ|赤みを(足|加|増)|青(っぽ|み)を(取|消|減)|青(かぶり|被り)/, reason: '暖かい色に', deltas: { temperature: 15 } },
-  { pattern: /冷た|涼し|寒色|クール|青く|青みを(足|加|増)|黄色(っぽ|み)を(取|消|減)|黄(かぶり|被り)|オレンジ(っぽ|み)を(取|消|減)/, reason: '涼しい色に', deltas: { temperature: -15 } },
-  { pattern: /緑(っぽ|み)を(取|消|減)|緑(かぶり|被り)|マゼンタ(寄り|を足)/, reason: '緑かぶりを取る', deltas: { tint: 12 } },
-  { pattern: /(赤紫|マゼンタ|ピンク)(っぽ|み)を(取|消|減)|(マゼンタ|ピンク)(かぶり|被り)|緑(寄り|を足)/, reason: '赤紫かぶりを取る', deltas: { tint: -12 } },
-  { pattern: /鮮やか|あざやか|カラフル|彩度(を|が)?(上げ|強|高)|色を(濃く|強く|出)|色が薄/, reason: '色を鮮やかに', deltas: { saturation: 20 } },
+  { pattern: /暖か|温か|あたたか|暖色|黄色く|オレンジ|赤みを(足|加|増)|青(っぽさ|っぽいの|み)を(取|消|減)|青(かぶり|被り)/, unless: BLUE_PART, reason: '暖かい色に', deltas: { temperature: 15 } },
+  { pattern: /冷た|涼し|寒色|クール|青く|青みを(足|加|増)|黄色(っぽさ|っぽいの|み)を(取|消|減)|黄(かぶり|被り)|オレンジ(っぽさ|っぽいの|み)を(取|消|減)/, unless: BLUE_PART, reason: '涼しい色に', deltas: { temperature: -15 } },
+  { pattern: /緑(っぽさ|っぽいの|み)を(取|消|減)|緑(かぶり|被り)|マゼンタ(寄り|を足)/, reason: '緑かぶりを取る', deltas: { tint: 12 } },
+  { pattern: /(赤紫|マゼンタ|ピンク)(っぽさ|っぽいの|み)を(取|消|減)|(マゼンタ|ピンク)(かぶり|被り)|緑(寄り|を足)/, reason: '赤紫かぶりを取る', deltas: { tint: -12 } },
+  { pattern: BLUE_PART, reason: '空や海の青を濃く', deltas: { blueSaturation: 40, blueLuminance: -20 } },
+  { pattern: GREEN_PART, reason: '草木の緑を濃く', deltas: { greenSaturation: 35, greenLuminance: -10 } },
+  { pattern: /(目|肉眼)で見た|見た目(に|の|どお|通)|見たまま|自然な感じ/, reason: '見た目に近く(明暗差を縮め、メリハリと色を補う)', deltas: { highlights: -25, shadows: 20, contrast: 20, saturation: 12 } },
+  { pattern: /鮮やか|あざやか|カラフル|彩度(を|が)?(上げ|強|高)|色を(濃く|強く|出)|色が薄/, unless: new RegExp(`${BLUE_PART.source}|${GREEN_PART.source}`), reason: '色を鮮やかに', deltas: { saturation: 20 } },
   { pattern: /落ち着|渋く|淡く|くすみ|彩度(を|が)?(下げ|弱|低)|色を(薄く|弱く|抑え)|派手すぎ|色が濃すぎ/, reason: '色を控えめに', deltas: { saturation: -20 } },
   { pattern: /夕焼け|夕日|ゴールデン/, reason: '夕焼けらしく(暖かく、少し鮮やかに)', deltas: { temperature: 25, saturation: 10, highlights: -10 } },
   { pattern: /透明感|爽やか|さわやか/, reason: '透明感(明るく、軽く、少し涼しく)', deltas: { exposure: 0.25, contrast: -10, highlights: -15, shadows: 15, temperature: -8 } },
@@ -70,7 +78,13 @@ const RULES: Rule[] = [
 ]
 
 const NAMES: [RegExp, SettingKey][] = [
-  [/露出|明るさ/, 'exposure'],
+  [/露出|(?<!(?:青|緑|オレンジ)の)明るさ/, 'exposure'],
+  [/青の鮮やかさ/, 'blueSaturation'],
+  [/青の明るさ/, 'blueLuminance'],
+  [/緑の鮮やかさ/, 'greenSaturation'],
+  [/緑の明るさ/, 'greenLuminance'],
+  [/オレンジの鮮やかさ/, 'orangeSaturation'],
+  [/オレンジの明るさ/, 'orangeLuminance'],
   [/ハイライト/, 'highlights'],
   [/シャドウ|シャドー/, 'shadows'],
   [/コントラスト/, 'contrast'],
@@ -128,7 +142,7 @@ export const interpretLocally = (request: AskRequest): AskProposal => {
 
   const scale = STRONG.test(text) ? 1.6 : WEAK.test(text) ? 0.5 : 1
   for (const rule of RULES) {
-    if (!rule.pattern.test(text)) continue
+    if (!rule.pattern.test(text) || rule.unless?.test(text)) continue
     let applied = false
     for (const [key, delta] of Object.entries(rule.deltas) as [SettingKey, number][]) {
       if (fixed.has(key)) continue

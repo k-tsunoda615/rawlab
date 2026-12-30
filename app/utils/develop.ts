@@ -7,6 +7,13 @@ export interface DevelopSettings {
   shadows: number
   contrast: number
   saturation: number
+  /** 色域ごとの鮮やかさと明るさ。その色の部分だけに効く */
+  blueSaturation: number
+  blueLuminance: number
+  greenSaturation: number
+  greenLuminance: number
+  orangeSaturation: number
+  orangeLuminance: number
 }
 
 export const defaultSettings = (): DevelopSettings => ({
@@ -17,6 +24,28 @@ export const defaultSettings = (): DevelopSettings => ({
   shadows: 0,
   contrast: 0,
   saturation: 0,
+  blueSaturation: 0,
+  blueLuminance: 0,
+  greenSaturation: 0,
+  greenLuminance: 0,
+  orangeSaturation: 0,
+  orangeLuminance: 0,
+})
+
+/**
+ * 色域の中心の色相(度)と幅。中心から full 度までは完全に効き、zero 度で効かなくなる。
+ * 青は空と海、緑は草木、オレンジは肌・砂・夕日を想定する。
+ */
+export const COLOR_BANDS = [
+  { hue: 220, full: 40, zero: 60 },
+  { hue: 105, full: 40, zero: 60 },
+  { hue: 25, full: 20, zero: 40 },
+] as const
+
+/** 色域ごと(青・緑・オレンジ)の、鮮やかさの増減(-1〜1)と明るさの増減(EV) */
+export const bandAmounts = (s: DevelopSettings) => ({
+  saturation: [s.blueSaturation / 100, s.greenSaturation / 100, s.orangeSaturation / 100] as [number, number, number],
+  luminance: [s.blueLuminance / 100, s.greenLuminance / 100, s.orangeLuminance / 100] as [number, number, number],
 })
 
 /** 16bitリニアRGB(Rec.2020)の画像 */

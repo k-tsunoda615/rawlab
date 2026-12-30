@@ -5,7 +5,7 @@ export type SettingKey = keyof DevelopSettings
 export interface Adjustment {
   key: SettingKey
   label: string
-  group: 'light' | 'color'
+  group: 'light' | 'color' | 'band'
   min: number
   max: number
   step: number
@@ -22,6 +22,12 @@ export const ADJUSTMENTS: readonly Adjustment[] = [
   { key: 'temperature', label: '色温度', group: 'color', min: -100, max: 100, step: 1, track: '#5b8fd6, #777, #dba03f' },
   { key: 'tint', label: '色かぶり', group: 'color', min: -100, max: 100, step: 1, track: '#57a65c, #777, #c25fb4' },
   { key: 'saturation', label: '彩度', group: 'color', min: -100, max: 100, step: 1 },
+  { key: 'blueSaturation', label: '青の鮮やかさ', group: 'band', min: -100, max: 100, step: 1, track: '#777, #3f7fd9' },
+  { key: 'blueLuminance', label: '青の明るさ', group: 'band', min: -100, max: 100, step: 1 },
+  { key: 'greenSaturation', label: '緑の鮮やかさ', group: 'band', min: -100, max: 100, step: 1, track: '#777, #4fa04a' },
+  { key: 'greenLuminance', label: '緑の明るさ', group: 'band', min: -100, max: 100, step: 1 },
+  { key: 'orangeSaturation', label: 'オレンジの鮮やかさ', group: 'band', min: -100, max: 100, step: 1, track: '#777, #e08a3c' },
+  { key: 'orangeLuminance', label: 'オレンジの明るさ', group: 'band', min: -100, max: 100, step: 1 },
 ]
 
 export const adjustmentOf = (key: SettingKey) => ADJUSTMENTS.find(a => a.key === key)!

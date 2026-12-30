@@ -22,6 +22,7 @@ const VIEWS: { value: ViewMode, label: string, hint: string }[] = [
 ]
 const lightAdjustments = ADJUSTMENTS.filter(a => a.group === 'light')
 const colorAdjustments = ADJUSTMENTS.filter(a => a.group === 'color')
+const bandAdjustments = ADJUSTMENTS.filter(a => a.group === 'band')
 
 const changes = computed(() => diffSettings(initial.value, { ...settings }))
 const revert = (key: SettingKey) => apply({ ...settings, [key]: initial.value[key] })
@@ -230,6 +231,22 @@ onBeforeUnmount(() => {
             <h2 id="color" class="font-semibold">色</h2>
             <AdjustSlider
               v-for="a in colorAdjustments"
+              :key="a.key"
+              v-model="settings[a.key]"
+              :label="a.label"
+              :min="a.min"
+              :max="a.max"
+              :step="a.step"
+              :track="a.track"
+              :initial="initial[a.key]"
+              :disabled="disabled"
+            />
+          </section>
+          <section class="space-y-3 border-t border-line pt-5" aria-labelledby="band">
+            <h2 id="band" class="font-semibold">色ごと</h2>
+            <p class="text-sm text-dim">青は空や海、緑は草木、オレンジは肌や砂に効きます。</p>
+            <AdjustSlider
+              v-for="a in bandAdjustments"
               :key="a.key"
               v-model="settings[a.key]"
               :label="a.label"
