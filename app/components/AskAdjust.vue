@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { SettingChange } from '~/utils/adjustments'
-import { buildAskRequest, remoteProvider, type AskProvider, type AskRequest } from '~/utils/askAdjust'
+import { buildAskRequest, remoteProvider, withoutSky, type AskProvider, type AskRequest } from '~/utils/askAdjust'
 import type { DevelopSettings } from '~/utils/develop'
 import { summarizeHistogram, type Histogram } from '~/utils/histogram'
 
@@ -8,6 +8,7 @@ const props = withDefaults(defineProps<{
   settings: DevelopSettings
   initial: DevelopSettings
   histogram: Histogram | null
+  hasSky?: boolean
   disabled?: boolean
   provider?: AskProvider
 }>(), { provider: remoteProvider() })
@@ -40,7 +41,8 @@ const ask = async (instruction = text.value) => {
       props.histogram ? summarizeHistogram(props.histogram) : null,
     )
     const before = { ...props.settings }
-    const proposal = await props.provider(request)
+    const answer = await props.provider(request)
+    const proposal = props.hasSky ? answer : { ...answer, ...withoutSky(answer, before) }
     const changes = diffSettings(before, proposal.settings)
     last.value = {
       instruction: request.instruction, before, changes, request,

@@ -2,6 +2,7 @@ import {
   COLOR_BANDS, LUT_MAX_EV, LUT_MIN_EV, LUT_SIZE, bandAmounts, buildToneLut, channelGains,
   type DevelopSettings, type LinearImage,
 } from './develop'
+import type { SkyMap } from './sky'
 
 const VERTEX = `#version 300 es
 void main() {
@@ -24,6 +25,10 @@ uniform vec3 uGain;
 uniform float uSaturation;
 uniform vec3 uBandSaturation;
 uniform vec3 uBandLuminance;
+uniform sampler2D uSky;
+uniform vec2 uSkyAmount;
+uniform ivec2 uOffset;
+uniform vec2 uImageSize;
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2627, 0.6780, 0.0593);
@@ -52,14 +57,36 @@ vec3 bandWeights(vec3 c) {
   return inside * smoothstep(0.08, 0.3, range / high);
 }
 
+// 画素がどれだけ空か。sky は近くの空の [log2輝度, log2(R/G), log2(B/G), 範囲]
+float skyWeight(vec3 c, vec4 sky) {
+  c = max(c, 1e-5);
+  float ev = log2(dot(c, LUMA)) - sky.x;
+  // 空より赤い・緑っぽい画素は手前の物。雲は青みが薄いが空より明るいので、明るい分だけ許す
+  float off = max(log2(c.r / c.g) - sky.y, sky.z - log2(c.b / c.g)) - clamp(ev, 0.0, 0.6);
+  return smoothstep(0.1, 0.7, sky.w) * smoothstep(-0.6, -0.25, ev) * (1.0 - smoothstep(0.3, 0.7, off));
+}
+
 void main() {
   ivec2 at = ivec2(int(gl_FragCoord.x), uHeight - 1 - int(gl_FragCoord.y));
-  vec3 c = vec3(texelFetch(uImage, at, 0).rgb) / 65535.0 * uGain;
+  vec3 c = vec3(texelFetch(uImage, at, 0).rgb) / 65535.0;
+  vec4 sky = vec4(0.0);
+  float inSky = 0.0;
+  if (uSkyAmount != vec2(0.0)) {
+    sky = textureLod(uSky, (vec2(at + uOffset) + 0.5) / uImageSize, 0.0);
+    inSky = skyWeight(c, sky);
+  }
+  c *= uGain;
   c *= tone(dot(c, LUMA)).r;
   c = mix(vec3(dot(c, LUMA)), c, uSaturation);
   c = REC2020_TO_SRGB * c;
   vec3 band = bandWeights(c);
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.0 + dot(band, uBandSaturation)) * exp2(dot(band, uBandLuminance));
+  if (inSky > 0.0) {
+    c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.0 + uSkyAmount.x * inSky);
+    // 白っぽい空は鮮やかさを上げても青くならないので、薄い青を足す
+    float pale = 1.0 - smoothstep(0.1, 0.4, sky.z);
+    c *= exp2(inSky * (max(uSkyAmount.x, 0.0) * pale * vec3(-1.0, -0.4, 0.0) + uSkyAmount.y));
+  }
   outColor = vec4(tone(c.r).g, tone(c.g).g, tone(c.b).g, 1.0);
 }`
 
@@ -99,16 +126,31 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
   }
   createTexture(0)
   createTexture(1)
+  createTexture(2)
+  for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.LINEAR)
 
   const uniform = (name: string) => gl.getUniformLocation(program, name)
   gl.uniform1i(uniform('uImage'), 0)
   gl.uniform1i(uniform('uTone'), 1)
+  gl.uniform1i(uniform('uSky'), 2)
   const uHeight = uniform('uHeight')
   const uGain = uniform('uGain')
   const uSaturation = uniform('uSaturation')
   const uBandSaturation = uniform('uBandSaturation')
   const uBandLuminance = uniform('uBandLuminance')
+  const uSkyAmount = uniform('uSkyAmount')
+  const uOffset = uniform('uOffset')
+  const uImageSize = uniform('uImageSize')
   let gain = 1
+  let hasSky = false
+
+  /** 空の範囲を渡す。画像と縦横比が同じなら、大きさは違ってよい */
+  const setSky = (sky: SkyMap | null) => {
+    hasSky = !!sky?.coverage
+    if (!sky || !hasSky) return
+    gl.activeTexture(gl.TEXTURE2)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, sky.width, sky.height, 0, gl.RGBA, gl.FLOAT, sky.data)
+  }
 
   /** 画像の一部(省略時は全体)をテクスチャに載せる */
   const load = (image: LinearImage, region: Region = { x: 0, y: 0, width: image.width, height: image.height }) => {
@@ -123,6 +165,8 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16UI, region.width, region.height, 0, gl.RGB_INTEGER, gl.UNSIGNED_SHORT, image.data)
     for (const name of [gl.UNPACK_ROW_LENGTH, gl.UNPACK_SKIP_PIXELS, gl.UNPACK_SKIP_ROWS]) gl.pixelStorei(name, 0)
     gl.uniform1i(uHeight, region.height)
+    gl.uniform2i(uOffset, region.x, region.y)
+    gl.uniform2f(uImageSize, image.width, image.height)
     gain = image.gain
   }
 
@@ -134,12 +178,13 @@ export const createRenderer = (canvas: HTMLCanvasElement) => {
     const bands = bandAmounts(settings)
     gl.uniform3fv(uBandSaturation, bands.saturation)
     gl.uniform3fv(uBandLuminance, bands.luminance)
+    gl.uniform2f(uSkyAmount, hasSky ? settings.skyBlue / 100 : 0, hasSky ? settings.skyLuminance / 100 : 0)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
   const dispose = () => gl.getExtension('WEBGL_lose_context')?.loseContext()
 
-  return { load, render, dispose }
+  return { load, setSky, render, dispose }
 }
 
 export type Renderer = ReturnType<typeof createRenderer>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { clampSetting, diffSettings, formatSetting } from '../app/utils/adjustments'
-import { buildAskRequest, interpretLocally } from '../app/utils/askAdjust'
+import { buildAskRequest, interpretLocally, withoutSky } from '../app/utils/askAdjust'
 import { defaultSettings } from '../app/utils/develop'
 import { buildExif, insertExif, toRational } from '../app/utils/exif'
 import { computeHistogram, percentile, summarizeHistogram } from '../app/utils/histogram'
@@ -230,7 +230,10 @@ describe('言葉での調整(端末内)', () => {
 
   it('空や草木を名指しした指示は、全体の色を変えずにその色だけを動かす', () => {
     const sky = interpretLocally(request('空を青くして')).settings
-    expect(sky.blueSaturation).toBeGreaterThan(0)
+    expect(sky.skyBlue).toBeGreaterThan(0)
+    expect(sky.blueSaturation).toBe(0)
+    expect(interpretLocally(request('海を青く')).settings.blueSaturation).toBeGreaterThan(0)
+    expect(interpretLocally(request('空を暗く')).settings.exposure).toBe(0)
     expect(sky.temperature).toBe(0)
     expect(sky.saturation).toBe(0)
     const leaf = interpretLocally(request('緑を鮮やかに')).settings
@@ -238,6 +241,13 @@ describe('言葉での調整(端末内)', () => {
     expect(leaf.saturation).toBe(0)
     expect(interpretLocally(request('全体を青くして')).settings.temperature).toBeLessThan(0)
     expect(interpretLocally(request('青っぽさを取って')).settings.temperature).toBeGreaterThan(0)
+  })
+
+  it('空が見つからない写真では、青い部分の調整に置き換える', () => {
+    const { settings, reasons } = withoutSky(interpretLocally(request('空を青くして')), defaultSettings())
+    expect(settings.skyBlue).toBe(0)
+    expect(settings.blueSaturation).toBeGreaterThan(0)
+    expect(reasons.at(-1)).toContain('空を見つけられなかった')
   })
 
   it('色ごとの数値の指示を、露出と取り違えない', () => {

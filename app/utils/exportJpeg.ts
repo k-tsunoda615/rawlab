@@ -3,6 +3,7 @@ import { buildExif, insertExif } from './exif'
 import type { MetaExportOptions, PhotoMeta } from './metadata'
 import { createRenderer } from './renderer'
 import { downscale } from './resample'
+import type { SkyMap } from './sky'
 
 const TILE = 2048
 
@@ -11,6 +12,7 @@ export const exportJpeg = async (
   source: LinearImage,
   settings: DevelopSettings,
   { longEdge, quality }: { longEdge: number, quality: number },
+  sky: SkyMap | null,
   meta?: { values: PhotoMeta, options: MetaExportOptions },
 ) => {
   const image = downscale(source, longEdge)
@@ -23,6 +25,7 @@ export const exportJpeg = async (
   const tile = document.createElement('canvas')
   const renderer = createRenderer(tile)
   try {
+    renderer.setSky(sky)
     for (let y = 0; y < image.height; y += TILE) {
       for (let x = 0; x < image.width; x += TILE) {
         renderer.load(image, {

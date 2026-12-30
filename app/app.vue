@@ -4,7 +4,7 @@ import type { ViewMode } from '~/components/PhotoStage.vue'
 
 const stage = useTemplateRef<{ canvas: HTMLCanvasElement | null, before: HTMLCanvasElement | null }>('stage')
 const {
-  settings, initial, photo, meta, metaOptions, status, error, comparing, histogram,
+  settings, initial, photo, meta, metaOptions, status, error, comparing, histogram, hasSky,
   canUndo, canRedo, undo, redo, open, save, apply, reset,
 } = useDevelop(computed(() => stage.value?.canvas), computed(() => stage.value?.before))
 
@@ -22,6 +22,7 @@ const VIEWS: { value: ViewMode, label: string, hint: string }[] = [
 ]
 const lightAdjustments = ADJUSTMENTS.filter(a => a.group === 'light')
 const colorAdjustments = ADJUSTMENTS.filter(a => a.group === 'color')
+const skyAdjustments = ADJUSTMENTS.filter(a => a.group === 'sky')
 const bandAdjustments = ADJUSTMENTS.filter(a => a.group === 'band')
 
 const changes = computed(() => diffSettings(initial.value, { ...settings }))
@@ -205,6 +206,7 @@ onBeforeUnmount(() => {
             :settings="settings"
             :initial="initial"
             :histogram="histogram"
+            :has-sky="hasSky"
             :disabled="disabled"
             @apply="apply"
           />
@@ -240,6 +242,22 @@ onBeforeUnmount(() => {
               :track="a.track"
               :initial="initial[a.key]"
               :disabled="disabled"
+            />
+          </section>
+          <section class="space-y-3 border-t border-line pt-5" aria-labelledby="sky">
+            <h2 id="sky" class="font-semibold">空</h2>
+            <p v-if="photo && !hasSky" class="text-sm text-dim">この写真では空を見つけられませんでした。</p>
+            <AdjustSlider
+              v-for="a in skyAdjustments"
+              :key="a.key"
+              v-model="settings[a.key]"
+              :label="a.label"
+              :min="a.min"
+              :max="a.max"
+              :step="a.step"
+              :track="a.track"
+              :initial="initial[a.key]"
+              :disabled="disabled || !hasSky"
             />
           </section>
           <section class="space-y-3 border-t border-line pt-5" aria-labelledby="band">

@@ -7,6 +7,9 @@ export interface DevelopSettings {
   shadows: number
   contrast: number
   saturation: number
+  /** 自動で見つけた空だけに効く青さと明るさ */
+  skyBlue: number
+  skyLuminance: number
   /** 色域ごとの鮮やかさと明るさ。その色の部分だけに効く */
   blueSaturation: number
   blueLuminance: number
@@ -24,6 +27,8 @@ export const defaultSettings = (): DevelopSettings => ({
   shadows: 0,
   contrast: 0,
   saturation: 0,
+  skyBlue: 0,
+  skyLuminance: 0,
   blueSaturation: 0,
   blueLuminance: 0,
   greenSaturation: 0,

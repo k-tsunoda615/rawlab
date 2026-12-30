@@ -79,7 +79,8 @@ export const SYSTEM_PROMPT = `あなたはRAW現像アプリの調整を手伝�
 - temperature: 色温度(-100〜100)。プラスで暖かく(黄・橙)、マイナスで涼しく(青)。撮影時の設定からの相対値
 - tint: 色かぶり(-100〜100)。プラスでマゼンタ寄り(緑かぶりを消す)、マイナスで緑寄り
 - saturation: 彩度(-100〜100)。-100でモノクロ。写真全体に効く
-- blueSaturation / blueLuminance: 青い部分(空・海・青い物)だけの鮮やかさ / 明るさ(-100〜100)
+- skyBlue / skyLuminance: 自動で見つけた空だけの青さ / 明るさ(-100〜100)。skyBlue は白っぽい空にも青を足せる。青い服や海には効かない
+- blueSaturation / blueLuminance: 青い部分(海・青い物。空も含む)だけの鮮やかさ / 明るさ(-100〜100)
 - greenSaturation / greenLuminance: 緑の部分(草木)だけの鮮やかさ / 明るさ(-100〜100)
 - orangeSaturation / orangeLuminance: オレンジの部分(肌・砂・木・夕日)だけの鮮やかさ / 明るさ(-100〜100)
 
@@ -91,8 +92,10 @@ export const SYSTEM_PROMPT = `あなたはRAW現像アプリの調整を手伝�
 方針:
 - 指示に関係するスライダーだけを動かし、他は current のままにする
 - 「少し」なら控えめに、「かなり」なら大きめに。指定がなければ自然に見える範囲で動かす
-- 空・海・葉・肌など、写真の一部の色についての指示は、色ごとのスライダーで応える。temperature・tint・saturation は写真全体の色が変わるので、部分の指示には使わない
-  - 「空を青く」: blueSaturation を+30〜50、blueLuminance を-15〜-30(暗くすると青が濃く見える)。空が明るければ highlights も少し下げる
+- 空・海・葉・肌など、写真の一部の色についての指示は、空・色ごとのスライダーで応える。temperature・tint・saturation は写真全体の色が変わるので、部分の指示には使わない
+  - 「空を青く」: skyBlue を+35〜55、skyLuminance を-15〜-30(暗くすると青が濃く見える)。空への指示には blueSaturation・blueLuminance・highlights を使わない
+  - 「空を暗く」「空を落ち着かせて」: skyLuminance を-20〜-35
+  - 「海を青く」: blueSaturation を+30〜50、blueLuminance を-15〜-25
   - 「緑を鮮やかに」: greenSaturation を+25〜45
   - 「肌をきれいに」: orangeLuminance を+10〜20、orangeSaturation は-10〜+5
 - temperature は「全体を暖かく/涼しく」「青っぽさを取って」のように、写真全体の色味の指示にだけ使う
