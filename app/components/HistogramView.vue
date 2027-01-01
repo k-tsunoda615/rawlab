@@ -28,7 +28,7 @@ const percent = (v: number) => (v >= 0.001 ? `${(v * 100).toFixed(1)}%` : '0%')
     <svg
       :viewBox="`0 0 ${WIDTH} ${HEIGHT}`"
       preserveAspectRatio="none"
-      class="block h-18 w-full rounded bg-stage"
+      class="block h-11 w-full wide:h-18 rounded bg-stage"
       role="img"
       :aria-label="histogram ? `ヒストグラム。白飛び ${percent(histogram.clippedHighlights)}、黒つぶれ ${percent(histogram.clippedShadows)}` : 'ヒストグラム'"
     >

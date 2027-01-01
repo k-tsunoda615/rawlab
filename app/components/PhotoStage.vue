@@ -178,7 +178,7 @@ const zoomStyle = computed(() => {
     <template v-if="size && !comparing && !zoomed">
       <template v-if="shownMode === 'split'">
         <div
-          class="absolute z-10 w-8 -translate-x-1/2 cursor-ew-resize touch-none"
+          class="absolute z-10 w-8 pointer-coarse:w-11 -translate-x-1/2 cursor-ew-resize touch-none"
           :style="{ left: `${layout.after.left + layout.after.width * split}px`, top: `${layout.after.top}px`, height: `${layout.after.height}px` }"
           role="slider"
           tabindex="0"

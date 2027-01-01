@@ -141,6 +141,13 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(500)
   await page.screenshot({ path: `${out}/mobile.png` })
+  // スマホでは、下のボタンでシートを開いて切り替える
+  for (const [label, file] of [['調整', 'adjust'], ['切り抜き', 'crop'], ['情報', 'info'], ['書き出し', 'export']]) {
+    await page.getByRole('navigation', { name: '調整と書き出し' }).getByRole('button', { name: label }).click()
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: `${out}/mobile-${file}.png` })
+  }
+  await page.getByRole('button', { name: /シートを閉じる/ }).click()
   const unexpected = errors.splice(0)
 
   // RAWでないファイルはエラーを表示し、その後も続けて使えること

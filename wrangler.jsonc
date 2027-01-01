@@ -1,5 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // 旧名のまま。変えると別のWorkerになり、シークレットと回数の記録が引き継がれない
   "name": "rawlab",
   "compatibility_date": "2026-12-01",
   // Workerは「言葉で調整」の /api/ask だけを受け持つ。それ以外は静的アセットをそのまま返す

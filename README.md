@@ -1,4 +1,4 @@
-# rawlab
+# genzo
 
 ブラウザだけで動くRAW現像アプリ。写真は端末の外に送信されない。
 
@@ -29,6 +29,16 @@ https://genzo.uniorigo.com （ログインなしで誰でも使える）。`main
 
 `wrangler.jsonc` の `routes` でカスタムドメインにしている。uniorigo.com が同じCloudflareアカウントにあれば、デプロイ時にDNSレコードと証明書が作られる。同じ名前のDNSレコードが先にあると失敗するので、そのときは消してからデプロイし直す。`workers_dev: true` で workers.dev のURLも残している。
 
+### 旧名 rawlab が残っている所
+
+アプリの名前は genzo。次の3つは、変えると困ることがあるので旧名のままにしている。
+
+| 場所 | 変えるとどうなるか |
+|---|---|
+| Workerの名前（`wrangler.jsonc` の `name`） | 別のWorkerが新しくでき、シークレット・カスタムドメイン・回数の記録・Workers Buildsのつながりが引き継がれない |
+| 端末内の保存場所（`storage.ts` の `DB_NAME`） | これまでに保存した調整とプリセットが読めなくなる |
+| GitHubのリポジトリ名 | アプリの動きには関係しない |
+
 ## 「言葉で調整」をClaudeで動かす設定
 
 設定しなくてもアプリは動き、言葉での調整は端末内の決まった言い回しで解釈する。
@@ -36,7 +46,7 @@ https://genzo.uniorigo.com （ログインなしで誰でも使える）。`main
 シークレット `ANTHROPIC_API_KEY` を入れると、Claudeで解釈する（どちらか）。
 
 - コマンド: リポジトリで `pnpm wrangler secret put ANTHROPIC_API_KEY` を実行し、キーを貼る
-- ダッシュボード: rawlab → Settings → Variables and Secrets → Add。Type は Secret にする（Text にすると次のデプロイで消える）
+- ダッシュボード: Worker `rawlab` → Settings → Variables and Secrets → Add。Type は Secret にする（Text にすると次のデプロイで消える）
 
 APIキーは Claude Console（platform.claude.com）の API Keys で作る。誰でも使えるので、Consoleで月の利用上限を必ず決めておく。モデルは `wrangler.jsonc` の `ASK_MODEL`（初期値 `claude-haiku-5-5`）。
 
@@ -74,6 +84,8 @@ APIキーは Claude Console（platform.claude.com）の API Keys で作る。誰
 - `app/composables/useLibrary.ts` 複数枚の一覧・自動保存・コピーと貼り付け
 - `app/utils/histogram.ts` ヒストグラム
 - `app/composables/useDevelop.ts` 状態管理
+- `app/composables/useSheet.ts` スマホの下のシート（開閉と高さ）
+- `app/utils/layout.ts` 画面の形の境目とシートの高さ
 - `app/components/PhotoStage.vue` プレビューと前後比較（分割・並べる）
 
 ## 操作

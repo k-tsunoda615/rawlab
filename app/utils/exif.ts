@@ -103,7 +103,7 @@ export const buildExifTiff = (
   meta: PhotoMeta,
   { include, includeGps }: MetaExportOptions,
   size: { width: number, height: number },
-  software = 'rawlab',
+  software = 'genzo',
 ) => {
   const ifd0: Entry[] = [shorts(0x0112, 1), ascii(0x0131, software)]
   const exif: Entry[] = [

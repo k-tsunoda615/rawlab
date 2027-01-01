@@ -73,7 +73,7 @@ const onKey = (event: KeyboardEvent, key: CurveKey, value: number) => {
         {{ c.label }}
       </button>
     </div>
-    <div class="mx-auto w-48 px-2 py-2 md:w-full">
+    <div class="mx-auto w-48 px-2 py-2 wide:w-full">
       <svg
         ref="svg"
         :viewBox="`0 0 ${SIZE} ${SIZE}`"

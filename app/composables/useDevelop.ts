@@ -309,7 +309,14 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
       draw()
     }
     catch (cause) {
-      fail(cause, `${file.name} を開けませんでした。RAWファイルか、対応機種かを確認してください`)
+      const kind = plainImageKind(file.name)
+      if (kind) {
+        console.error(cause)
+        error.value = `${kind}はRAWではないため開けません。DNG・PEF・ARW・CR3などのRAWファイルを選んでください。`
+      }
+      else {
+        fail(cause, 'RAWファイルか、対応機種かを確認してください')
+      }
     }
     finally {
       status.value = 'idle'

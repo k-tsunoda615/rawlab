@@ -113,7 +113,7 @@ const handleStyle = (h: string) => ({
       <div
         v-for="h in HANDLES"
         :key="h"
-        class="absolute z-10 size-6 -translate-1/2 touch-none"
+        class="absolute z-10 size-6 pointer-coarse:size-10 -translate-1/2 touch-none"
         :style="handleStyle(h)"
         :aria-label="`切り抜きの${HANDLE_LABELS[h]}の辺・角`"
         @pointerdown="onDown(h, $event)"

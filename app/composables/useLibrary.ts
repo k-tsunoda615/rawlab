@@ -16,7 +16,7 @@ export interface LibraryEntry {
   key: string
   file: File
   name: string
-  /** 一覧に出す小さな画像(object URL) */
+  /** 一覧に出す小さな画像(object URL)。まだ作っていなければ null、作れなければ空文字 */
   thumb: string | null
   /** 保存してある調整。まだ開いていない写真は null のことがある */
   state: PhotoState | null
@@ -25,6 +25,8 @@ export interface LibraryEntry {
   edited: boolean
   /** 前回の調整を端末から読み戻した */
   restored: boolean
+  /** 開けなかった理由。開けたら空にする */
+  error: string
 }
 
 type Develop = ReturnType<typeof useDevelop>
@@ -41,6 +43,8 @@ export const useLibrary = (develop: Develop) => {
   const switching = ref(false)
 
   const active = computed(() => entries.value.find(e => e.id === activeId.value) ?? null)
+  /** 一括書き出しの対象。開けなかった写真は除く */
+  const exportable = computed(() => entries.value.filter(e => !e.error))
   let timer: ReturnType<typeof setTimeout> | undefined
   const find = (id: string) => entries.value.find(e => e.id === id)
 
@@ -67,7 +71,7 @@ export const useLibrary = (develop: Develop) => {
     thumbing = true
     try {
       for (;;) {
-        const next = entries.value.find(e => !e.thumb)
+        const next = entries.value.find(e => e.thumb === null)
         if (!next) break
         while (develop.status.value !== 'idle' || batch.running || switching.value) {
           await new Promise(resolve => setTimeout(resolve, 300))
@@ -99,8 +103,15 @@ export const useLibrary = (develop: Develop) => {
       if (!entry.state && stored) entry.restored = true
       activeId.value = id
       await develop.open(entry.file, { restore: stored, paste: entry.pending })
+      if (!develop.photo.value) {
+        // 理由は写真ごとに持ち、一覧とプレビューの場所に出す
+        entry.error = develop.error.value
+        develop.error.value = ''
+        return
+      }
+      entry.error = ''
       entry.pending = null
-      if (develop.photo.value) await persistActive()
+      await persistActive()
     }
     finally {
       switching.value = false
@@ -119,26 +130,35 @@ export const useLibrary = (develop: Develop) => {
       const entry: LibraryEntry = {
         id: `${key}#${Math.random().toString(36).slice(2, 8)}`,
         key, file, name: file.name, thumb: null, state: stored, pending: null,
-        edited: !!stored && isEdited(stored), restored: !!stored,
+        edited: !!stored && isEdited(stored), restored: !!stored, error: '',
       }
       entries.value.push(entry)
       added.push(entry)
     }
     // 1枚だけ選んだとき・何も開いていないときは、その写真を開く。まとめて足したときは今の写真のまま
     const chosen = [...files]
-    const target = added.length
-      ? (added.length === 1 || !develop.photo.value ? added[0] : undefined)
-      : chosen.length === 1 ? entries.value.find(e => e.key === photoKey(chosen[0]!)) : undefined
+    const targets = added.length
+      ? (added.length === 1 || !develop.photo.value ? added : [])
+      : chosen.length === 1 ? entries.value.filter(e => e.key === photoKey(chosen[0]!)) : []
     void makeThumbnails()
-    if (target) await select(target.id)
+    // 開けない写真が混ざっていたら、開ける写真が見つかるまで次へ進む
+    for (const target of targets) {
+      await select(target.id)
+      if (develop.photo.value) break
+    }
   }
 
   /** 一覧から外す。端末に保存した調整は残すので、同じファイルを開き直せば戻る */
   const removeEntry = async (id: string) => {
     const entry = find(id)
-    if (!entry || id === activeId.value) return
+    if (!entry || (id === activeId.value && !entry.error) || switching.value) return
     if (entry.thumb) URL.revokeObjectURL(entry.thumb)
     entries.value = entries.value.filter(e => e.id !== id)
+    if (id !== activeId.value) return
+    // 開けなかった写真を外したら、残りの写真を開く
+    activeId.value = null
+    const next = entries.value.find(e => !e.error) ?? entries.value[0]
+    if (next) await select(next.id)
   }
 
   /** この写真の保存した調整を消す(端末からも) */
@@ -211,13 +231,13 @@ export const useLibrary = (develop: Develop) => {
 
   /** 一覧のすべてを、それぞれの調整で同じ形式・長辺・画質にする */
   const exportAll = async (options: ExportOptions) => {
-    if (batch.running || develop.status.value !== 'idle' || !entries.value.length) return
+    if (batch.running || develop.status.value !== 'idle' || !exportable.value.length) return
     await persistActive()
     const target = await pickSaveTarget()
     if (!target) return
-    Object.assign(batch, { running: true, done: 0, total: entries.value.length, failed: [] })
+    Object.assign(batch, { running: true, done: 0, total: exportable.value.length, failed: [] })
     try {
-      for (const entry of [...entries.value]) {
+      for (const entry of [...exportable.value]) {
         try {
           const state = entry.state ?? normalizeState(await loadItem(STORES.photos, entry.key))
           const blob = await exportFile(entry.file, {
@@ -242,7 +262,7 @@ export const useLibrary = (develop: Develop) => {
   }
 
   return {
-    entries, activeId, active, clipboard, presets, batch, switching,
+    entries, activeId, active, exportable, clipboard, presets, batch, switching,
     addFiles, select, removeEntry, forget, copy, pasteHere, pasteAll, savePreset, applyPreset, deletePreset, exportAll,
   }
 }

@@ -14,10 +14,13 @@ export default defineNuxtConfig({
   css: ['~/assets/main.css'],
   app: {
     head: {
-      title: 'rawlab',
+      title: 'genzo',
       htmlAttrs: { lang: 'ja' },
       meta: [
-        { name: 'viewport', content: 'width=device-width, initial-scale=1' },
+        { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
+        // ホーム画面に追加したときの名前
+        { name: 'application-name', content: 'genzo' },
+        { name: 'apple-mobile-web-app-title', content: 'genzo' },
         { name: 'robots', content: 'noindex' },
         { name: 'theme-color', content: '#1c1c1c' },
       ],

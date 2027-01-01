@@ -2,6 +2,7 @@
  * 端末内(IndexedDB)への保存。調整内容とプリセットだけを入れ、RAW本体や画像は入れない。
  * 使えないブラウザ(プライベートモードなど)では保存せずに動く。
  */
+// 旧名のまま。変えると、これまでに保存した調整とプリセットが読めなくなる
 const DB_NAME = 'rawlab'
 const VERSION = 1
 export const STORES = { photos: 'photos', presets: 'presets' } as const
