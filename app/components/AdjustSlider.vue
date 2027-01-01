@@ -27,7 +27,7 @@ const reset = () => {
       <label :for="id">{{ label }}</label>
       <button
         type="button"
-        class="-mr-1 rounded px-1 tabular-nums hover:text-ink disabled:opacity-40"
+        class="value-button -mr-1 rounded px-1 tabular-nums hover:text-ink disabled:opacity-40"
         :class="model === initial ? 'text-dim' : 'text-accent'"
         :disabled="disabled"
         :aria-label="`${label}を元に戻す（現在 ${text}）`"

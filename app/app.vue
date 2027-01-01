@@ -27,7 +27,7 @@ const {
   toggleZoom, closeZoom, panZoom,
 } = develop
 const library = useLibrary(develop)
-const { entries, activeId, active, clipboard, presets, batch, switching } = library
+const { entries, activeId, active, exportable, clipboard, presets, batch, switching } = library
 const busy = computed(() => status.value !== 'idle' || batch.running || switching.value)
 const presetName = ref('')
 const chosenPreset = ref('')
@@ -58,18 +58,38 @@ const exportOptions = computed<ExportOptions | null>(() =>
 const exportLabel = computed(() => `${FORMATS[format.value].label}を書き出す`)
 const dragging = ref(false)
 const view = ref<ViewMode>('single')
-const tab = ref<'adjust' | 'crop' | 'info'>('adjust')
 const TABS = [{ value: 'adjust', label: '調整' }, { value: 'crop', label: '切り抜き' }, { value: 'info', label: '情報' }] as const
+const EXPORT_TAB = { value: 'export', label: '書き出し' } as const
+type Tab = (typeof TABS)[number]['value'] | 'export'
+const tab = ref<Tab>('adjust')
 const disabled = computed(() => !photo.value || busy.value)
 
-// 「切り抜き」タブを開いている間は枠を編集する。閉じると切り抜いた結果を表示する
-watch(tab, (value) => {
+// スマホでは、調整も書き出しも1つのシートに入れて切り替える。広い画面では書き出しの欄を常に出す
+const sheet = useSheet()
+const { compact } = sheet
+const compactTabs = [...TABS, EXPORT_TAB]
+/** 写真を切り替えている間は、シートを開いたままにする */
+const sheetShown = computed(() => sheet.open.value && (!!photo.value || busy.value))
+/** 今見えている欄。スマホでシートを閉じていれば null */
+const panel = computed<Tab | null>(() => {
+  if (!compact.value) return tab.value === 'export' ? 'adjust' : tab.value
+  return sheetShown.value ? tab.value : null
+})
+/** 下のボタン。開いている欄をもう一度押すと閉じる */
+const pressTab = (value: Tab) => {
+  if (panel.value === value) return sheet.close()
+  tab.value = value
+  sheet.show()
+}
+
+// 「切り抜き」の欄を開いている間は枠を編集する。閉じると切り抜いた結果を表示する
+watch(panel, (value) => {
   editingCrop.value = value === 'crop'
   if (value === 'crop') closeZoom()
 })
 watch(photo, (value) => {
   if (!value) return
-  editingCrop.value = tab.value === 'crop'
+  editingCrop.value = panel.value === 'crop'
 })
 
 /** 画素で見た縦横比。null は自由 */
@@ -222,31 +242,34 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="flex h-dvh flex-col"
+    class="relative flex h-dvh flex-col overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
     @dragover.prevent="dragging = true"
     @dragleave.self="dragging = false"
     @drop.prevent="onDrop"
   >
-    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 text-sm sm:gap-3">
-      <span class="font-semibold tracking-wide">rawlab</span>
-      <div v-if="photo" class="hidden min-w-0 flex-1 items-baseline gap-3 sm:flex">
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 text-sm max-[22rem]:gap-1 max-[22rem]:px-2 wide:gap-3">
+      <span class="font-semibold tracking-wide">genzo</span>
+      <div v-if="photo && !compact" class="flex min-w-0 flex-1 items-baseline gap-3">
         <span class="truncate">{{ photo.name }}</span>
         <span class="truncate text-xs text-dim">{{ details }}</span>
       </div>
       <div v-else class="flex-1" />
 
       <template v-if="photo">
-        <div class="ml-auto flex items-center gap-1">
+        <div class="ml-auto flex items-center wide:gap-1">
           <button type="button" class="icon-button" :disabled="disabled || !canUndo" title="取り消す（⌘Z / Ctrl+Z）" aria-label="取り消す" @click="undo">↶</button>
           <button type="button" class="icon-button" :disabled="disabled || !canRedo" title="やり直す（⇧⌘Z / Ctrl+Y）" aria-label="やり直す" @click="redo">↷</button>
         </div>
-        <div class="flex shrink-0 whitespace-nowrap rounded-md border border-line p-0.5" role="radiogroup" aria-label="比べ方">
+        <select v-if="compact" v-model="view" class="h-9 min-w-14 rounded-md border border-line bg-stage px-1.5 pointer-coarse:h-11" aria-label="比べ方">
+          <option v-for="v in VIEWS" :key="v.value" :value="v.value">{{ v.label }}</option>
+        </select>
+        <div v-else class="flex shrink-0 whitespace-nowrap rounded-md border border-line p-0.5" role="radiogroup" aria-label="比べ方">
           <button
             v-for="v in VIEWS"
             :key="v.value"
             type="button"
             role="radio"
-            class="rounded px-1.5 py-1 sm:px-2.5"
+            class="rounded px-2.5 py-1"
             :class="view === v.value ? 'bg-line text-ink' : 'text-dim hover:text-ink'"
             :aria-checked="view === v.value"
             :title="v.hint"
@@ -257,7 +280,7 @@ onBeforeUnmount(() => {
         </div>
         <button
           type="button"
-          class="shrink-0 rounded-md border px-2.5 py-1.5 disabled:opacity-40"
+          class="shrink-0 rounded-md border px-2.5 py-1.5 disabled:opacity-40 pointer-coarse:min-h-11"
           :class="zoom.active ? 'border-accent text-accent' : 'border-line'"
           :aria-pressed="zoom.active"
           :disabled="disabled || editingCrop"
@@ -267,8 +290,9 @@ onBeforeUnmount(() => {
           等倍
         </button>
         <button
+          v-if="!compact"
           type="button"
-          class="hidden shrink-0 touch-none select-none rounded-md border border-line px-3 py-1.5 active:bg-line sm:block"
+          class="shrink-0 touch-none select-none rounded-md border border-line px-3 py-1.5 active:bg-line"
           :aria-pressed="comparing"
           title="押している間、調整前を表示（\ キーでも可）"
           @pointerdown="comparing = true"
@@ -284,17 +308,18 @@ onBeforeUnmount(() => {
         </button>
       </template>
       <label
-        class="shrink-0 cursor-pointer rounded-md border border-line px-2 py-1.5 sm:px-3 focus-within:outline-2 focus-within:outline-accent"
+        class="relative flex shrink-0 cursor-pointer items-center rounded-md border border-line px-2.5 py-1.5 pointer-coarse:min-h-11 wide:px-3 focus-within:outline-2 focus-within:outline-accent"
         :class="photo ? '' : 'ml-auto'"
       >
-        {{ photo ? '写真を追加' : '開く' }}
+        {{ !entries.length ? '開く' : compact ? '追加' : '写真を追加' }}
         <input type="file" class="sr-only" multiple :disabled="busy" @change="onPick">
       </label>
     </header>
 
-    <div class="flex min-h-0 flex-1 flex-col md:flex-row">
-      <main class="relative flex min-h-0 flex-1 flex-col" :class="dragging && 'ring-2 ring-inset ring-accent'">
-        <div class="relative min-h-0 flex-1 p-3 md:p-6">
+    <div class="flex min-h-0 flex-1 flex-col land:flex-row land:pb-[env(safe-area-inset-bottom)] wide:flex-row wide:pb-[env(safe-area-inset-bottom)]">
+      <main class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-stage" :class="dragging && 'ring-2 ring-inset ring-accent'">
+        <!-- 切り抜きの枠は端から離す。端に近いと、Safariの「戻る」の操作とぶつかる -->
+        <div class="relative min-h-0 flex-1 overflow-hidden wide:p-6" :class="panel === 'crop' ? 'p-5' : 'p-2'">
           <PhotoStage
             ref="stage"
             v-model:crop="geometry.crop"
@@ -309,21 +334,38 @@ onBeforeUnmount(() => {
             @zoom-at="toggleZoom"
             @pan="panZoom"
           />
-          <div v-if="!photo" class="absolute inset-0 grid place-items-center p-6">
-            <div v-if="status === 'loading'" role="status" class="flex flex-col items-center gap-3">
+          <div v-if="!photo" class="absolute inset-0 grid place-items-center overflow-y-auto p-6 land:py-2">
+            <div v-if="busy" role="status" class="flex flex-col items-center gap-3">
               <span class="size-8 animate-spin rounded-full border-2 border-line border-t-accent" aria-hidden="true" />
               RAWを現像しています…
             </div>
             <div v-else class="max-w-md text-center">
-              <h1 class="text-2xl font-semibold">RAWファイルを開く</h1>
-              <p class="mt-3 text-balance text-dim">
-                写真は端末内だけで処理し、外部には送信しません。
-              </p>
-              <label class="mt-6 inline-block cursor-pointer rounded-md bg-accent px-5 py-2.5 font-semibold text-black focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink">
-                ファイルを選ぶ
-                <input type="file" class="sr-only" data-testid="file" multiple @change="onPick">
-              </label>
-              <p class="mt-3 hidden text-sm text-dim md:block">ここにドロップしても開けます。何枚でも選べます</p>
+              <div v-if="active?.error" role="alert">
+                <h1 class="text-xl font-semibold">この写真は開けませんでした</h1>
+                <p class="mt-3 text-sm break-all">{{ active.name }}</p>
+                <p class="mt-2 text-sm text-balance text-dim">{{ active.error }}</p>
+              </div>
+              <template v-else>
+                <h1 class="text-2xl font-semibold">RAWファイルを開く</h1>
+                <p class="mt-3 text-balance text-dim land:mt-2">
+                  <span class="inline-block">写真は端末内だけで処理し、</span><span class="inline-block">外部には送信しません。</span>
+                </p>
+              </template>
+              <div class="mt-6 flex flex-wrap items-center justify-center gap-3 land:mt-3">
+                <label class="relative inline-block cursor-pointer rounded-md bg-accent px-5 py-2.5 font-semibold text-black focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink">
+                  {{ active?.error ? '別のファイルを選ぶ' : 'ファイルを選ぶ' }}
+                  <input type="file" class="sr-only" data-testid="file" multiple @change="onPick">
+                </label>
+                <button
+                  v-if="active?.error && entries.length > 1"
+                  type="button"
+                  class="rounded-md border border-line px-4 py-2.5 hover:bg-line"
+                  @click="library.removeEntry(active.id)"
+                >
+                  一覧から外す
+                </button>
+              </div>
+              <p class="mt-3 hidden text-sm text-dim wide:block">ここにドロップしても開けます。何枚でも選べます</p>
             </div>
           </div>
           <div v-if="status !== 'idle' && photo || preparing || batch.running" class="absolute inset-x-0 top-4 flex justify-center" role="status">
@@ -331,38 +373,54 @@ onBeforeUnmount(() => {
               {{ batch.running ? `まとめて書き出しています… ${batch.done}/${batch.total}` : preparing || (status === 'loading' ? 'RAWを現像しています…' : '書き出しています…') }}
             </span>
           </div>
+          <!-- 写真の上に重ね、ほかの欄を押し下げない -->
+          <div v-if="error" role="alert" class="absolute inset-x-3 bottom-3 z-20 mx-auto flex max-w-xl items-start rounded-md bg-[#5a2a24] text-sm shadow-lg">
+            <p class="min-w-0 flex-1 py-3 pl-4 break-words">{{ error }}</p>
+            <button type="button" class="grid size-11 shrink-0 place-items-center text-lg text-ink" aria-label="エラーを閉じる" @click="error = ''">×</button>
+          </div>
         </div>
         <FilmStrip
           v-if="entries.length > 1"
+          v-show="!compact || !sheetShown"
           :entries="entries"
           :active-id="activeId"
           :disabled="busy"
           @select="library.select"
           @remove="library.removeEntry"
         />
-        <div v-if="error" role="alert" class="mx-3 mb-3 flex items-start gap-3 rounded-md bg-[#5a2a24] px-4 py-3 text-sm">
-          <p class="flex-1">{{ error }}</p>
-          <button type="button" class="text-dim hover:text-ink" aria-label="エラーを閉じる" @click="error = ''">×</button>
-        </div>
       </main>
 
-      <aside class="flex max-h-[52dvh] shrink-0 flex-col border-t border-line bg-panel md:max-h-none md:w-84 md:border-t-0 md:border-l">
-        <div class="flex border-b border-line text-sm" role="tablist" aria-label="パネル">
+      <aside
+        v-show="!compact || sheetShown"
+        class="panel flex h-(--sheet) shrink-0 flex-col border-t border-line bg-panel land:h-auto land:w-76 land:border-t-0 land:border-l wide:h-auto wide:w-84 wide:border-t-0 wide:border-l"
+        :style="{ '--sheet': sheet.height.value }"
+      >
+        <button
+          v-if="compact"
+          type="button"
+          class="grid h-7 shrink-0 touch-none place-items-center land:hidden"
+          style="min-height: 28px"
+          aria-label="シートを閉じる（上下にドラッグで高さを変える）"
+          v-on="sheet.handle"
+        >
+          <span class="h-1 w-10 rounded-full bg-[#777]" aria-hidden="true" />
+        </button>
+        <div v-if="!compact" class="flex border-b border-line text-sm" role="tablist" aria-label="パネル">
           <button
             v-for="t in TABS"
             :key="t.value"
             type="button"
             role="tab"
             class="flex-1 border-b-2 py-2.5"
-            :class="tab === t.value ? 'border-accent text-ink' : 'border-transparent text-dim hover:text-ink'"
-            :aria-selected="tab === t.value"
+            :class="panel === t.value ? 'border-accent text-ink' : 'border-transparent text-dim hover:text-ink'"
+            :aria-selected="panel === t.value"
             @click="tab = t.value"
           >
             {{ t.label }}
           </button>
         </div>
 
-        <div v-show="tab === 'adjust'" class="min-h-0 flex-1 space-y-6 overflow-y-auto p-5" role="tabpanel">
+        <div v-show="panel === 'adjust'" class="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-5 land:pt-4 wide:p-5" role="tabpanel">
           <p v-if="active?.restored" class="rounded-md bg-stage px-3 py-2 text-xs text-dim">
             前回この写真に加えた調整を戻しました。調整は端末内に自動で保存しています。
           </p>
@@ -370,13 +428,13 @@ onBeforeUnmount(() => {
             <HistogramView :histogram="photo ? histogram : null" />
             <label class="mt-2 flex items-center gap-2 text-xs text-dim">
               <input v-model="clipWarning" type="checkbox" class="accent-accent" :disabled="disabled">
-              白飛びを赤、黒つぶれを青で写真に示す（J キー）
+              <span>白飛びを赤、黒つぶれを青で写真に示す{{ compact ? '' : '（J キー）' }}</span>
             </label>
           </div>
           <div>
             <button
               type="button"
-              class="w-full rounded-md border border-accent py-2 font-semibold text-accent hover:bg-accent hover:text-black disabled:opacity-40"
+              class="button-accent"
               :disabled="disabled"
               @click="apply(natural())"
             >
@@ -525,7 +583,7 @@ onBeforeUnmount(() => {
           </section>
         </div>
 
-        <div v-show="tab === 'crop'" class="min-h-0 flex-1 space-y-6 overflow-y-auto p-5" role="tabpanel">
+        <div v-show="panel === 'crop'" class="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-5 land:pt-4 wide:p-5" role="tabpanel">
           <template v-if="photo">
             <section class="space-y-3" aria-labelledby="rotate">
               <h2 id="rotate" class="font-semibold">向き</h2>
@@ -572,13 +630,16 @@ onBeforeUnmount(() => {
           <p v-else class="text-sm text-dim">写真を開くと、回転・傾き補正・切り抜きができます。</p>
         </div>
 
-        <div v-show="tab === 'info'" class="min-h-0 flex-1 overflow-y-auto p-5" role="tabpanel">
+        <div v-show="panel === 'info'" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-5 land:pt-4 wide:p-5" role="tabpanel">
           <MetaPanel v-if="photo" :meta="meta" :options="metaOptions" :size="photo.image" :uncropped="photo.uncropped" :disabled="status !== 'idle'" />
           <p v-else class="text-sm text-dim">写真を開くと、撮影情報を確認・編集できます。</p>
         </div>
 
-        <form class="border-t border-line p-5" @submit.prevent="exportOptions && save(exportOptions)">
-          <div class="grid grid-cols-2 gap-3 text-sm">
+        <form
+          v-show="!compact || panel === 'export'"
+          class="min-h-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-5 land:pt-4 wide:shrink-0 wide:border-t wide:border-line wide:p-5"
+          @submit.prevent="exportOptions && save(exportOptions)">
+          <div class="grid grid-cols-[5fr_7fr_6fr] gap-2 text-sm land:grid-cols-2 wide:grid-cols-2 wide:gap-3">
             <label>
               <span class="text-dim">形式</span>
               <select v-model="format" data-testid="format" class="mt-1 block w-full rounded-md border border-line bg-stage px-2 py-1.5">
@@ -594,13 +655,13 @@ onBeforeUnmount(() => {
                 <option :value="80">軽い（80）</option>
               </select>
             </label>
-            <label :class="longEdgeChoice === 'custom' ? '' : 'col-span-2'">
+            <label :class="longEdgeChoice === 'custom' ? '' : 'land:col-span-2 wide:col-span-2'">
               <span class="text-dim">長辺</span>
               <select v-model="longEdgeChoice" class="mt-1 block w-full rounded-md border border-line bg-stage px-2 py-1.5">
                 <option v-for="choice in LONG_EDGE_CHOICES" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
               </select>
             </label>
-            <label v-if="longEdgeChoice === 'custom'">
+            <label v-if="longEdgeChoice === 'custom'" class="col-span-3 land:col-span-1 wide:col-span-1">
               <span class="text-dim">長辺（px）</span>
               <input
                 v-model.number="customLongEdge"
@@ -615,7 +676,7 @@ onBeforeUnmount(() => {
             </label>
           </div>
           <p v-if="!webpSupported" class="mt-2 text-xs text-dim">
-            このブラウザはWebPを作れないため、JPEGだけを選べます。WebPはChrome・Edge・Firefoxで書き出せます。
+            このブラウザで書き出せるのはJPEGだけです（WebPはパソコンのChromeなどで）。
           </p>
           <p v-if="longEdgeNote" class="mt-2 text-xs" :class="longEdge === null ? 'text-accent' : 'text-dim'" :role="longEdge === null ? 'alert' : undefined">
             {{ longEdgeNote }}
@@ -623,18 +684,19 @@ onBeforeUnmount(() => {
           <p v-if="photo && outputSize" class="mt-2 text-xs text-dim tabular-nums">
             {{ outputSize }}・{{ FORMATS[format].label }}・{{ metaOptions.include ? (metaOptions.includeGps && meta.gps ? '撮影情報と位置情報を残す' : '撮影情報を残す') : 'メタ情報なし' }}
           </p>
-          <button type="submit" data-testid="export" class="mt-3 w-full rounded-md bg-accent py-2.5 font-semibold text-black disabled:opacity-40" :disabled="disabled || !exportOptions">
+          <button type="submit" data-testid="export" class="button-primary mt-3" :disabled="disabled || !exportOptions">
             {{ status === 'exporting' ? '書き出しています…' : exportLabel }}
           </button>
-          <template v-if="entries.length > 1">
+          <p v-if="!photo && !busy" class="mt-2 text-center text-xs text-dim">写真を開くと書き出せます。</p>
+          <template v-if="exportable.length > 1">
             <button
               type="button"
               data-testid="export-all"
-              class="mt-2 w-full rounded-md border border-accent py-2 text-sm font-semibold text-accent hover:bg-accent hover:text-black disabled:opacity-40"
+              class="button-accent mt-2 text-sm"
               :disabled="disabled || !exportOptions"
               @click="exportOptions && library.exportAll(exportOptions)"
             >
-              {{ batch.running ? `書き出しています… ${batch.done}/${batch.total}` : `すべて${FORMATS[format].label}で書き出す（${entries.length}枚）` }}
+              {{ batch.running ? `書き出しています… ${batch.done}/${batch.total}` : `すべて${FORMATS[format].label}で書き出す（${exportable.length}枚）` }}
             </button>
             <p class="mt-1 text-xs text-dim">一括書き出しも、上の形式・長辺・画質で書き出します。</p>
             <p v-if="batch.failed.length && !batch.running" class="mt-2 text-xs text-accent" role="alert">
@@ -643,6 +705,26 @@ onBeforeUnmount(() => {
           </template>
         </form>
       </aside>
+
+      <!-- スマホの切り替えボタン。縦向きは下、横向きは右に置く -->
+      <nav
+        v-if="compact && entries.length"
+        class="flex shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] text-sm land:w-18 land:flex-col land:border-t-0 land:border-l land:pb-0"
+        aria-label="調整と書き出し"
+      >
+        <button
+          v-for="t in compactTabs"
+          :key="t.value"
+          type="button"
+          class="min-h-13 flex-1 border-t-2 disabled:text-dim/50 land:border-t-0 land:border-l-2"
+          :class="panel === t.value ? 'border-accent text-ink' : 'border-transparent text-dim'"
+          :aria-expanded="panel === t.value"
+          :disabled="!photo && !busy"
+          @click="pressTab(t.value)"
+        >
+          {{ t.label }}
+        </button>
+      </nav>
     </div>
   </div>
 </template>

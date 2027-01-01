@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/*
+  画面の形は3つ。境目は app/utils/layout.ts の COMPACT_QUERY と揃える
+  - wide: パソコン・タブレット。右に調整の欄を置く
+  - land: 横向きのスマホ。右に切り替えボタンとシートを置く
+  - どちらでもない: 縦のスマホ。下に切り替えボタンとシートを置く
+*/
+@custom-variant wide (@media (width >= 48rem) and (height >= 32rem));
+@custom-variant land (@media (orientation: landscape) and (height < 32rem));
+
 /* 写真の色の見え方に影響しないよう、UIは無彩色にし、色は操作部だけに使う */
 @theme {
   --font-sans: system-ui, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
@@ -16,10 +25,30 @@
 
 @layer base {
   html, body, #__nuxt { height: 100%; }
-  body { @apply bg-stage text-ink font-sans antialiased; }
+  /* 画面はちょうど1枚に収める。ページごとスクロール・伸縮させない */
+  html, body { overflow: hidden; overscroll-behavior: none; }
+  html { color-scheme: dark; -webkit-text-size-adjust: 100%; }
+  body { @apply bg-panel text-ink font-sans antialiased; touch-action: manipulation; }
   button { cursor: pointer; }
   button:disabled { cursor: not-allowed; }
   :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+}
+
+/* いちばん大事なボタン。押せないときは色そのものを外し、薄い金色と見間違えないようにする */
+.button-primary, .button-accent {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--color-accent);
+  font-weight: 600;
+}
+.button-primary { background: var(--color-accent); color: #000; padding: 10px 12px; }
+.button-accent { color: var(--color-accent); padding: 8px 12px; }
+.button-accent:hover:not(:disabled) { background: var(--color-accent); color: #000; }
+.button-primary:disabled, .button-accent:disabled {
+  border: 1px dashed #5c5c5c;
+  background: transparent;
+  color: var(--color-dim);
 }
 
 .icon-button {
@@ -60,3 +89,19 @@
   box-shadow: 0 0 0 1px #777;
 }
 .range:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* 指で操作する端末では、押す所を44px前後にする */
+@media (pointer: coarse) {
+  .icon-button { width: 40px; height: 44px; }
+  .panel :is(button, select, summary, input:not([type="range"], [type="checkbox"])) { min-height: 44px; }
+  .panel summary { padding-block: 10px; }
+  .panel label:has(> input[type="checkbox"]) { min-height: 44px; }
+  .panel input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; }
+  /* 行の高さは変えずに、押せる範囲だけを広げる */
+  .panel .value-button { margin-block: -10px; margin-right: -10px; padding-inline: 10px; }
+  /* 16px未満の入力欄は、iPhoneのSafariが触ったときに画面を拡大してしまう */
+  :is(select, input:not([type="range"], [type="checkbox"])) { font-size: 16px; }
+  .range { height: 40px; }
+  .range::-webkit-slider-thumb { width: 26px; height: 26px; }
+  .range::-moz-range-thumb { width: 20px; height: 20px; }
+}
