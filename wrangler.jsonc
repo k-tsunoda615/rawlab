@@ -10,14 +10,41 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
-  // シークレット(ANTHROPIC_API_KEY, ACCESS_TEAM_DOMAIN, ACCESS_AUD)は wrangler secret put で設定する
+  // 公開先。uniorigo.com が同じCloudflareアカウントにあれば、デプロイ時にDNSと証明書も作られる
+  "routes": [
+    { "pattern": "genzo.uniorigo.com", "custom_domain": true }
+  ],
+  // routes を書くと workers.dev が既定で止まるので、今のURLも残すため明示する
+  "workers_dev": true,
+  // 「言葉で調整」の回数を数える（worker/limit.ts）
+  "durable_objects": {
+    "bindings": [
+      { "name": "ASK_LIMITER", "class_name": "AskLimiter" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AskLimiter"] }
+  ],
+  // シークレット ANTHROPIC_API_KEY は wrangler secret put で設定する。ないときは端末内で解釈する
   "vars": {
-    "ASK_MODEL": "claude-haiku-5-5"
+    "ASK_MODEL": "claude-haiku-5-5",
+    "ASK_LIMIT_PER_MINUTE": "5",
+    "ASK_LIMIT_PER_DAY": "30",
+    "ASK_LIMIT_TOTAL_PER_DAY": "500"
   },
   // ブランチごとのプレビュー(wrangler preview)は上の設定を引き継がないので、別に書く
+  // Durable Object はプレビューごとに別のものが作られ、本番の回数とは混ざらない
   "previews": {
     "vars": {
-      "ASK_MODEL": "claude-haiku-5-5"
+      "ASK_MODEL": "claude-haiku-5-5",
+      "ASK_LIMIT_PER_MINUTE": "5",
+      "ASK_LIMIT_PER_DAY": "30",
+      "ASK_LIMIT_TOTAL_PER_DAY": "500"
+    },
+    "durable_objects": {
+      "bindings": [
+        { "name": "ASK_LIMITER", "class_name": "AskLimiter" }
+      ]
     }
   }
 }

@@ -23,26 +23,36 @@ pnpm dev
 | `pnpm e2e <RAWファイル>` | ビルド後に実行。Chromeで読み込みから書き出しまで確認し、画像を `.output/e2e` に保存 |
 | `pnpm deploy:cf` | Cloudflareにデプロイ（初回は `pnpm wrangler login`） |
 
+## 公開先
+
+https://genzo.uniorigo.com （ログインなしで誰でも使える）。`main` へのpushでWorkers Buildsが公開する。
+
+`wrangler.jsonc` の `routes` でカスタムドメインにしている。uniorigo.com が同じCloudflareアカウントにあれば、デプロイ時にDNSレコードと証明書が作られる。同じ名前のDNSレコードが先にあると失敗するので、そのときは消してからデプロイし直す。`workers_dev: true` で workers.dev のURLも残している。
+
 ## 「言葉で調整」をClaudeで動かす設定
 
 設定しなくてもアプリは動き、言葉での調整は端末内の決まった言い回しで解釈する。
 
-1. **自分だけが開けるようにする（Cloudflare Access）**
-   ダッシュボードの Workers & Pages → rawlab → Settings → Domains & Routes で、workers.dev（とPreview URLs）の Cloudflare Access を有効にする。作られたAccessのアプリケーションのポリシーで、許可するメールを自分のアドレスだけにする。アプリ全体がログイン後にだけ開けるようになる。
-2. **値を控える**
-   Zero Trust の Settings にあるチーム名（Team domain `xxxx.cloudflareaccess.com` の `xxxx`）と、Accessのアプリケーションの Application Audience (AUD) Tag。
-3. **シークレットを入れる**（どちらか）
-   - コマンド: リポジトリで次を実行し、聞かれた値を貼る
-     ```sh
-     pnpm wrangler secret put ANTHROPIC_API_KEY
-     pnpm wrangler secret put ACCESS_TEAM_DOMAIN
-     pnpm wrangler secret put ACCESS_AUD
-     ```
-   - ダッシュボード: rawlab → Settings → Variables and Secrets → Add。Type は Secret にする（Text にすると次のデプロイで消える）
+シークレット `ANTHROPIC_API_KEY` を入れると、Claudeで解釈する（どちらか）。
 
-APIキーは Claude Console（platform.claude.com）の API Keys で作る。Consoleで月の利用上限を決めておくと安心。モデルは `wrangler.jsonc` の `ASK_MODEL`（初期値 `claude-haiku-5-5`）。
+- コマンド: リポジトリで `pnpm wrangler secret put ANTHROPIC_API_KEY` を実行し、キーを貼る
+- ダッシュボード: rawlab → Settings → Variables and Secrets → Add。Type は Secret にする（Text にすると次のデプロイで消える）
 
-`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` がないと、APIキーがあっても `/api/ask` は動かない（Access抜きでキーを使わせないため）。ローカルの `wrangler dev` で試すときだけ、`.dev.vars` に `ASK_ALLOW_UNAUTHENTICATED=true` と `ANTHROPIC_API_KEY=...` を書く。
+APIキーは Claude Console（platform.claude.com）の API Keys で作る。誰でも使えるので、Consoleで月の利用上限を必ず決めておく。モデルは `wrangler.jsonc` の `ASK_MODEL`（初期値 `claude-haiku-5-5`）。
+
+### 回数制限
+
+ログインなしで誰でも使えるため、Claudeに聞く回数に上限を付けている（`worker/limit.ts`）。上限を超えたら、Claudeに聞かずに端末内で解釈する。値は `wrangler.jsonc` の `vars` で変える。
+
+| 変数 | 初期値 | 内容 |
+|---|---|---|
+| `ASK_LIMIT_PER_MINUTE` | 5 | 1人（接続元IP）あたり1分の回数 |
+| `ASK_LIMIT_PER_DAY` | 30 | 1人あたり1日（日本時間）の回数 |
+| `ASK_LIMIT_TOTAL_PER_DAY` | 500 | 全体で1日の回数。`0` にするとClaudeを使わない |
+
+回数はDurable Object 1つで数える。IPはそのまま残さず、日付と合わせたハッシュにし、日付が変わったら消す。ほかのサイトのページからの呼び出し（Originが違うもの）は断る。
+
+ローカルの `wrangler dev` で試すときは、`.dev.vars` に `ANTHROPIC_API_KEY=...` を書く。
 
 ## コードの場所
 
@@ -53,7 +63,7 @@ APIキーは Claude Console（platform.claude.com）の API Keys で作る。Con
 - `app/utils/exif.ts` 書き出しJPEGへのEXIF書き込み
 - `app/utils/metadata.ts` 撮影情報の読み取りと整形
 - `app/utils/askAdjust.ts` 言葉での調整（送る値の形、Claudeへの問い合わせ、端末内のルール）
-- `worker/` `/api/ask` のWorker（入力の作り直し、Accessの確認、Claude API）
+- `worker/` `/api/ask` のWorker（入力の作り直し、回数制限、Claude API）
 - `app/utils/adjustments.ts` 各調整の名前・範囲と、変更点の計算
 - `app/utils/history.ts` 取り消し・やり直し
 - `app/utils/geometry.ts` 回転・傾き補正・切り抜き、カメラ推奨の切り抜き範囲

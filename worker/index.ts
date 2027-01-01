@@ -1,6 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { verifyAccessJwt } from './access'
 import { AskError, DEFAULT_MODEL, MAX_BODY_BYTES, askClaude, parseAskRequest } from './ask'
+import { LIMIT_MESSAGES, clientKey, jstDay, readLimits, type LimitResult } from './limit'
+
+export { AskLimiter } from './limit'
 
 /**
  * 画面と写真の処理はすべてブラウザ内(静的アセット)。
@@ -10,13 +12,15 @@ export interface Env {
   ASSETS: Fetcher
   /** シークレット。Claude APIのキー */
   ANTHROPIC_API_KEY?: string
-  /** シークレット。Cloudflare Zero Trust のチーム名(例: myteam または myteam.cloudflareaccess.com) */
-  ACCESS_TEAM_DOMAIN?: string
-  /** シークレット。Accessのアプリケーションの Audience (AUD) タグ */
-  ACCESS_AUD?: string
   ASK_MODEL?: string
-  /** ローカルの wrangler dev 専用。.dev.vars に "true" と書いたときだけAccessの確認を省く */
-  ASK_ALLOW_UNAUTHENTICATED?: string
+  /** 回数を数える Durable Object。ないときはClaudeを使わない */
+  ASK_LIMITER?: DurableObjectNamespace
+  /** 1人(接続元IP)あたり1分の回数 */
+  ASK_LIMIT_PER_MINUTE?: string
+  /** 1人あたり1日(日本時間)の回数 */
+  ASK_LIMIT_PER_DAY?: string
+  /** 全体で1日の回数。0にするとClaudeを使わない */
+  ASK_LIMIT_TOTAL_PER_DAY?: string
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -28,21 +32,43 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   },
 })
 
-const authorize = async (request: Request, env: Env) => {
-  if (env.ASK_ALLOW_UNAUTHENTICATED === 'true' && new URL(request.url).hostname === 'localhost') return
-  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) {
-    throw new AskError('言葉での調整のAPIが設定されていません', 503)
+const NOT_CONFIGURED = '言葉での調整のAPIが設定されていません'
+
+/** ほかのサイトのページから呼ばせない（ブラウザが付ける Origin で見分ける） */
+const checkOrigin = (request: Request) => {
+  const origin = request.headers.get('Origin')
+  if (!origin) return
+  let host = ''
+  try {
+    host = new URL(origin).host
   }
-  const token = request.headers.get('Cf-Access-Jwt-Assertion')
-  const ok = token && await verifyAccessJwt(token, { teamDomain: env.ACCESS_TEAM_DOMAIN, audience: env.ACCESS_AUD })
-  if (!ok) throw new AskError('ログインが確認できません', 401)
+  catch {
+    // 読めない Origin は下で断る
+  }
+  if (host !== new URL(request.url).host) throw new AskError('このページからは使えません', 403)
+}
+
+/** 回数の上限を確かめ、使えるなら1回分を数える */
+const takeQuota = async (request: Request, env: Env, limiter: DurableObjectNamespace) => {
+  const limits = readLimits(env)
+  const now = Date.now()
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown'
+  const client = await clientKey(ip, jstDay(now))
+  const stub = limiter.get(limiter.idFromName('global'))
+  const response = await stub.fetch('https://limiter/take', {
+    method: 'POST',
+    body: JSON.stringify({ client, limits }),
+  })
+  const result = await response.json() as LimitResult
+  if (!result.ok) throw new AskError(LIMIT_MESSAGES[result.reason], 429)
 }
 
 const handleAsk = async (request: Request, env: Env) => {
   if (request.method !== 'POST') return json({ error: 'POSTで送ってください' }, 405)
   try {
-    await authorize(request, env)
-    if (!env.ANTHROPIC_API_KEY) throw new AskError('言葉での調整のAPIが設定されていません', 503)
+    const limiter = env.ASK_LIMITER
+    if (!env.ANTHROPIC_API_KEY || !limiter || readLimits(env).totalPerDay === 0) throw new AskError(NOT_CONFIGURED, 503)
+    checkOrigin(request)
     const text = await request.text()
     if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) throw new AskError('送られた内容が大きすぎます', 413)
     let body: unknown
@@ -53,6 +79,8 @@ const handleAsk = async (request: Request, env: Env) => {
       throw new AskError('送られた内容が読めません', 400)
     }
     const ask = parseAskRequest(body)
+    // 読めない内容で回数を減らさないよう、中身を確かめてから数える
+    await takeQuota(request, env, limiter)
     const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 15_000 })
     return json(await askClaude(client, env.ASK_MODEL || DEFAULT_MODEL, ask))
   }

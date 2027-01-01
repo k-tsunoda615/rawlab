@@ -205,7 +205,7 @@ const ASK_TIMEOUT = 20_000
 
 /**
  * 同じ配信元の /api/ask (Cloudflare Worker) 経由でClaudeに解釈させる。
- * 使えないとき(未設定・未ログイン・通信できない)は端末内のルールで解釈する。
+ * 使えないとき(未設定・回数の上限・通信できない)は端末内のルールで解釈する。
  */
 export const remoteProvider = (endpoint = '/api/ask'): AskProvider => async request => {
   const controller = new AbortController()
