@@ -39,7 +39,8 @@ export const useSheet = () => {
       if (next === 'closed') close()
       else size.value = next
       justDragged = true
-      setTimeout(() => (justDragged = false))
+      // スマホでは、指を離してから少し遅れてclickが届くことがある
+      setTimeout(() => (justDragged = false), 300)
     }
     from = null
     dragged.value = null
