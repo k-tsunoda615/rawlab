@@ -8,6 +8,7 @@ import { measureMaps, naturalLook, type PhotoMaps } from '~/utils/natural'
 import { estimateNoise } from '~/utils/noise'
 import { FULL, applyGeometry, defaultGeometry, isIdentity, type Geometry } from '~/utils/geometry'
 import type { PhotoState } from '~/utils/library'
+import { FORMATS, exportName, type ExportOptions } from '~/utils/exportFormat'
 
 const PREVIEW_LONG_EDGE = 2048
 const HISTOGRAM_LONG_EDGE = 320
@@ -315,7 +316,7 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
     }
   }
 
-  const save = async (options: { longEdge: number, quality: number }) => {
+  const save = async (options: ExportOptions) => {
     if (!photo.value || status.value !== 'idle') return
     status.value = 'exporting'
     error.value = ''
@@ -324,14 +325,14 @@ export const useDevelop = ({ canvas, before: beforeCanvas, zoom: zoomCanvas, box
       const shape = { ...geometry, crop: { ...geometry.crop } }
       // 枠の編集中は全体を表示しているので、地図は切り抜いた範囲で測り直す
       const exportMaps = editingCrop.value && base ? measureMaps(applyGeometry(base, shape)) : maps.value
-      const blob = await exportJpeg(photo.value.image, { ...settings }, options, exportMaps, {
+      const blob = await exportImage(photo.value.image, { ...settings }, options, exportMaps, {
         values: { ...meta },
         options: { ...metaOptions },
       }, shape)
-      saveBlob(blob, `${photo.value.name.replace(/\.[^.]+$/, '')}.jpg`)
+      saveBlob(blob, exportName(photo.value.name, options.format))
     }
     catch (cause) {
-      fail(cause, 'JPEGを書き出せませんでした')
+      fail(cause, `${FORMATS[options.format].label}を書き出せませんでした`)
     }
     finally {
       status.value = 'idle'

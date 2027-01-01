@@ -55,7 +55,7 @@ try {
     await download.saveAs(path)
     console.log(`書き出し ${Date.now() - started}ms ${path}`)
   }
-  await page.getByLabel('長辺').selectOption('100000')
+  await page.getByLabel('長辺', { exact: true }).selectOption('original')
   await exportTo(`${out}/default.jpg`)
   // 書き出したJPEGの先頭にEXIF(APP1)が入っていること
   const head = (await readFile(`${out}/default.jpg`)).subarray(0, 12)
@@ -63,6 +63,20 @@ try {
     throw new Error('書き出したJPEGにEXIFがありません')
   }
   console.log('EXIF: OK')
+
+  // WebP(長辺1440px)。先頭がRIFF/WEBP、拡張の形(VP8X)でEXIFの印が立ち、EXIFチャンクがあること
+  await page.getByTestId('format').selectOption('webp')
+  await page.getByLabel('長辺', { exact: true }).selectOption('1440')
+  await exportTo(`${out}/small.webp`)
+  const webp = await readFile(`${out}/small.webp`)
+  if (webp.toString('latin1', 0, 4) !== 'RIFF' || webp.toString('latin1', 8, 16) !== 'WEBPVP8X' || !(webp[20] & 0x08)
+    || !webp.includes(Buffer.from('EXIF'))) {
+    throw new Error('書き出したWebPにEXIFがありません')
+  }
+  const longSide = Math.max(1 + webp.readUIntLE(24, 3), 1 + webp.readUIntLE(27, 3))
+  if (longSide !== 1440) throw new Error(`WebPの長辺が1440pxではありません（${longSide}px）`)
+  console.log('WebP: OK')
+  await page.getByTestId('format').selectOption('jpeg')
 
   // 言葉での調整と、前後比較の表示
   await page.getByLabel('調整の指示').fill('少し明るく、空の白飛びを抑えて')
@@ -122,7 +136,7 @@ try {
   }
   await page.waitForTimeout(500)
   await page.screenshot({ path: `${out}/adjusted.png` })
-  await page.getByLabel('長辺').selectOption('2048')
+  await page.getByLabel('長辺', { exact: true }).selectOption('2048')
   await exportTo(`${out}/adjusted.jpg`)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(500)

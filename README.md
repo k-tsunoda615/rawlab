@@ -59,8 +59,9 @@ APIキーは Claude Console（platform.claude.com）の API Keys で作る。誰
 - `app/utils/decodeRaw.ts` RAWの読み込み
 - `app/utils/develop.ts` 調整の計算
 - `app/utils/renderer.ts` WebGL2での描画
-- `app/utils/exportJpeg.ts` JPEGの書き出し
-- `app/utils/exif.ts` 書き出しJPEGへのEXIF書き込み
+- `app/utils/exportImage.ts` JPEG・WebPの書き出し
+- `app/utils/exportFormat.ts` 書き出しの形式と長辺の決め方
+- `app/utils/exif.ts` 書き出し画像(JPEG・WebP)へのEXIF書き込み
 - `app/utils/metadata.ts` 撮影情報の読み取りと整形
 - `app/utils/askAdjust.ts` 言葉での調整（送る値の形、Claudeへの問い合わせ、端末内のルール）
 - `worker/` `/api/ask` のWorker（入力の作り直し、回数制限、Claude API）

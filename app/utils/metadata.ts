@@ -32,7 +32,7 @@ export const emptyMeta = (): PhotoMeta => ({
   gps: null, title: '', artist: '', copyright: '',
 })
 
-/** 書き出しJPEGに何を残すか */
+/** 書き出す画像(JPEG・WebP)に何を残すか */
 export interface MetaExportOptions {
   /** 撮影情報(カメラ・レンズ・露出・日時・編集項目)を残す */
   include: boolean
