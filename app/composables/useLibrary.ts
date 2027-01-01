@@ -1,5 +1,6 @@
 import { sameSettings } from '~/utils/adjustments'
-import { exportFile, jpegName, pickSaveTarget } from '~/utils/batch'
+import { exportFile, pickSaveTarget } from '~/utils/batch'
+import { exportName, type ExportOptions } from '~/utils/exportFormat'
 import { decodeThumbnail } from '~/utils/decodeRaw'
 import type { DevelopSettings } from '~/utils/develop'
 import { isIdentity } from '~/utils/geometry'
@@ -208,8 +209,8 @@ export const useLibrary = (develop: Develop) => {
   }
   onMounted(() => void loadPresets())
 
-  /** 一覧のすべてを、それぞれの調整でJPEGにする */
-  const exportAll = async (options: { longEdge: number, quality: number }) => {
+  /** 一覧のすべてを、それぞれの調整で同じ形式・長辺・画質にする */
+  const exportAll = async (options: ExportOptions) => {
     if (batch.running || develop.status.value !== 'idle' || !entries.value.length) return
     await persistActive()
     const target = await pickSaveTarget()
@@ -226,7 +227,7 @@ export const useLibrary = (develop: Develop) => {
             metaOptions: { ...develop.metaOptions },
             shared: { artist: develop.meta.artist, copyright: develop.meta.copyright },
           })
-          await target.save(blob, jpegName(entry.name))
+          await target.save(blob, exportName(entry.name, options.format))
         }
         catch (cause) {
           console.error(cause)

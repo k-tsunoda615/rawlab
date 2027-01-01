@@ -1,6 +1,7 @@
 import { decodeRaw } from './decodeRaw'
 import { defaultSettings, estimateExposure, type DevelopSettings } from './develop'
-import { exportJpeg } from './exportJpeg'
+import type { ExportOptions } from './exportFormat'
+import { exportImage } from './exportImage'
 import { applyGeometry, defaultGeometry } from './geometry'
 import type { PhotoState } from './library'
 import type { MetaExportOptions } from './metadata'
@@ -10,10 +11,8 @@ import { downscale } from './resample'
 /** プレビューと同じ大きさ。地図(空・明るさ)はこの大きさで測ったものを書き出しに使う */
 const MAP_LONG_EDGE = 2048
 
-export const jpegName = (rawName: string) => `${rawName.replace(/\.[^.]+$/, '')}.jpg`
-
 /**
- * 開いていない写真を、保存していた調整で現像してJPEGにする。
+ * 開いていない写真を、保存していた調整で現像してJPEGかWebPにする。
  * 調整がなければ、開いたときと同じ自動露出だけをかける。paste があれば調整はその値にする。
  */
 export const exportFile = async (
@@ -21,7 +20,7 @@ export const exportFile = async (
   { state, paste, options, metaOptions, shared }: {
     state: PhotoState | null
     paste: DevelopSettings | null
-    options: { longEdge: number, quality: number }
+    options: ExportOptions
     metaOptions: MetaExportOptions
     /** 写真をまたいで引き継ぐ作成者と著作権 */
     shared: { artist: string, copyright: string }
@@ -38,7 +37,7 @@ export const exportFile = async (
     copyright: decoded.meta.copyright || shared.copyright,
     ...(state?.meta ?? {}),
   }
-  return exportJpeg(decoded.image, settings, options, maps, { values: meta, options: metaOptions }, geometry)
+  return exportImage(decoded.image, settings, options, maps, { values: meta, options: metaOptions }, geometry)
 }
 
 /** フォルダを選んで保存できるブラウザ(Chromeなど)では、まとめて1つのフォルダに書く */

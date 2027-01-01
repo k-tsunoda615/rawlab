@@ -1,5 +1,6 @@
 import type { DevelopSettings, LinearImage } from './develop'
-import { buildExif, insertExif } from './exif'
+import { buildExif, buildExifTiff, insertExif, insertWebpExif } from './exif'
+import { FORMATS, limitLongEdge, type ExportOptions } from './exportFormat'
 import { applyGeometry, defaultGeometry, geometrySize, isIdentity, type Geometry } from './geometry'
 import type { MetaExportOptions, PhotoMeta } from './metadata'
 import { createRenderer } from './renderer'
@@ -21,16 +22,16 @@ export const fitGeometry = (source: LinearImage, geometry: Geometry | undefined,
   return applyGeometry(base, geometry)
 }
 
-/** GPUの上限を超えないよう、タイルに分けて描画してからJPEGにする */
-export const exportJpeg = async (
+/** GPUの上限を超えないよう、タイルに分けて描画してから、JPEGかWebPにする */
+export const exportImage = async (
   source: LinearImage,
   settings: DevelopSettings,
-  { longEdge, quality }: { longEdge: number, quality: number },
+  { longEdge, quality, format }: ExportOptions,
   maps: PhotoMaps | null,
   meta?: { values: PhotoMeta, options: MetaExportOptions },
   geometry?: Geometry,
 ) => {
-  const image = fitGeometry(source, geometry, longEdge)
+  const image = fitGeometry(source, geometry, limitLongEdge(longEdge, format))
   // シャープの半径は元の大きさの画素で決めるので、縮小した分を渡す
   const scale = image.width / geometrySize(source.width, source.height, geometry ?? defaultGeometry()).width
   const output = document.createElement('canvas')
@@ -60,11 +61,17 @@ export const exportJpeg = async (
     renderer.dispose()
   }
 
-  const blob = await new Promise<Blob | null>(resolve => output.toBlob(resolve, 'image/jpeg', quality))
+  const { mime, label } = FORMATS[format]
+  const blob = await new Promise<Blob | null>(resolve => output.toBlob(resolve, mime, quality))
   output.width = 0
   if (!blob) throw new Error('この大きさの画像は書き出せません。サイズを小さくしてください')
+  // 作れない形式を頼むと、ブラウザは黙ってPNGを返す
+  if (blob.type !== mime) throw new Error(`このブラウザは${label}で書き出せません`)
   if (!meta) return blob
-  const app1 = buildExif(meta.values, meta.options, { width: image.width, height: image.height })
-  const jpeg = insertExif(new Uint8Array(await blob.arrayBuffer()), app1)
-  return new Blob([jpeg], { type: 'image/jpeg' })
+  const size = { width: image.width, height: image.height }
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  const out = format === 'webp'
+    ? insertWebpExif(bytes, buildExifTiff(meta.values, meta.options, size), size)
+    : insertExif(bytes, buildExif(meta.values, meta.options, size))
+  return new Blob([out], { type: mime })
 }

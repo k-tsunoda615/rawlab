@@ -96,10 +96,10 @@ const writeIfd = (out: Uint8Array, offset: number, entries: Entry[]) => {
 }
 
 /**
- * 書き出しJPEGに入れる EXIF の APP1 セグメントを作る。
+ * 書き出す画像に入れる EXIF の本体(TIFFの形)を作る。JPEGにもWebPにも同じものを入れる。
  * 画像は回転済みで書き出すので Orientation は常に1にする。
  */
-export const buildExif = (
+export const buildExifTiff = (
   meta: PhotoMeta,
   { include, includeGps }: MetaExportOptions,
   size: { width: number, height: number },
@@ -160,22 +160,27 @@ export const buildExif = (
   setPointer(0x8769, exifAt)
   if (gps.length) setPointer(0x8825, gpsAt)
 
-  const tiffLength = gpsAt + (gps.length ? ifdSize(gps) : 0)
-  const header = encoder.encode('Exif\0\0')
-  const segmentLength = 2 + header.length + tiffLength
-  if (segmentLength > 0xFFFF) throw new Error('メタ情報が長すぎます')
+  const tiff = new Uint8Array(gpsAt + (gps.length ? ifdSize(gps) : 0))
+  tiff.set([0x4D, 0x4D, 0x00, 0x2A]) // "MM" ビッグエンディアン
+  new DataView(tiff.buffer).setUint32(4, ifd0At)
+  writeIfd(tiff, ifd0At, ifd0)
+  writeIfd(tiff, exifAt, exif)
+  if (gps.length) writeIfd(tiff, gpsAt, gps)
+  return tiff
+}
 
+/** 書き出しJPEGに入れる EXIF の APP1 セグメントを作る */
+export const buildExif = (...args: Parameters<typeof buildExifTiff>) => {
+  const tiff = buildExifTiff(...args)
+  const header = encoder.encode('Exif\0\0')
+  const segmentLength = 2 + header.length + tiff.length
+  if (segmentLength > 0xFFFF) throw new Error('メタ情報が長すぎます')
   const out = new Uint8Array(2 + segmentLength)
   const view = new DataView(out.buffer)
   view.setUint16(0, 0xFFE1)
   view.setUint16(2, segmentLength)
   out.set(header, 4)
-  const tiff = out.subarray(4 + header.length)
-  tiff.set([0x4D, 0x4D, 0x00, 0x2A]) // "MM" ビッグエンディアン
-  new DataView(tiff.buffer, tiff.byteOffset).setUint32(4, ifd0At)
-  writeIfd(tiff, ifd0At, ifd0)
-  writeIfd(tiff, exifAt, exif)
-  if (gps.length) writeIfd(tiff, gpsAt, gps)
+  out.set(tiff, 4 + header.length)
   return out
 }
 
@@ -206,4 +211,77 @@ export const insertExif = (jpeg: Uint8Array, app1: Uint8Array) => {
     o += part.length
   }
   return out
+}
+
+const fourcc = (bytes: Uint8Array, at: number) => String.fromCharCode(...bytes.subarray(at, at + 4))
+
+interface RiffChunk { id: string, data: Uint8Array }
+
+const readChunks = (webp: Uint8Array) => {
+  if (fourcc(webp, 0) !== 'RIFF' || fourcc(webp, 8) !== 'WEBP') throw new Error('WebPではありません')
+  const view = new DataView(webp.buffer, webp.byteOffset, webp.byteLength)
+  const end = Math.min(webp.length, 8 + view.getUint32(4, true))
+  const chunks: RiffChunk[] = []
+  let at = 12
+  while (at + 8 <= end) {
+    const size = view.getUint32(at + 4, true)
+    if (at + 8 + size > end) throw new Error('WebPが壊れています')
+    chunks.push({ id: fourcc(webp, at), data: webp.subarray(at + 8, at + 8 + size) })
+    at += 8 + size + (size % 2)
+  }
+  return chunks
+}
+
+const writeChunks = (chunks: RiffChunk[]) => {
+  const body = chunks.reduce((sum, c) => sum + 8 + c.data.length + (c.data.length % 2), 0)
+  const out = new Uint8Array(12 + body)
+  const view = new DataView(out.buffer)
+  out.set(encoder.encode('RIFF'))
+  view.setUint32(4, 4 + body, true)
+  out.set(encoder.encode('WEBP'), 8)
+  let at = 12
+  for (const chunk of chunks) {
+    out.set(encoder.encode(chunk.id), at)
+    view.setUint32(at + 4, chunk.data.length, true)
+    out.set(chunk.data, at + 8)
+    at += 8 + chunk.data.length + (chunk.data.length % 2)
+  }
+  return out
+}
+
+const setUint24 = (bytes: Uint8Array, at: number, value: number) => {
+  bytes[at] = value & 0xFF
+  bytes[at + 1] = (value >> 8) & 0xFF
+  bytes[at + 2] = (value >> 16) & 0xFF
+}
+
+/** 可逆圧縮(VP8L)の先頭にある「透明を使う」の印 */
+const vp8lHasAlpha = (data: Uint8Array) => data.length >= 5 && data[0] === 0x2F && ((data[4]! >> 4) & 1) === 1
+
+const VP8X_ALPHA = 0x10
+const VP8X_EXIF = 0x08
+
+/**
+ * WebPにEXIFを入れる。ブラウザが作る単純な形(VP8/VP8L だけ)は、拡張の形(VP8X)にしてから入れる。
+ * チャンクの順は規格どおり VP8X → 画像 → EXIF → XMP。既存のEXIFは外す。
+ */
+export const insertWebpExif = (webp: Uint8Array, tiff: Uint8Array, size: { width: number, height: number }) => {
+  const chunks = readChunks(webp).filter(c => c.id !== 'EXIF')
+  let vp8x = chunks.find(c => c.id === 'VP8X')
+  if (!vp8x) {
+    const data = new Uint8Array(10)
+    const image = chunks.find(c => c.id === 'VP8L')
+    if (chunks.some(c => c.id === 'ALPH') || (image && vp8lHasAlpha(image.data))) data[0] = VP8X_ALPHA
+    setUint24(data, 4, size.width - 1)
+    setUint24(data, 7, size.height - 1)
+    vp8x = { id: 'VP8X', data }
+    chunks.unshift(vp8x)
+  }
+  else {
+    vp8x.data = vp8x.data.slice()
+  }
+  vp8x.data[0]! |= VP8X_EXIF
+  const xmp = chunks.findIndex(c => c.id === 'XMP ')
+  chunks.splice(xmp < 0 ? chunks.length : xmp, 0, { id: 'EXIF', data: tiff })
+  return writeChunks(chunks)
 }

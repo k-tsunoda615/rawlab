@@ -40,7 +40,7 @@ const id = useId()
     </section>
 
     <section class="space-y-3 border-t border-line pt-5" :aria-labelledby="`${id}-edit`">
-      <h2 :id="`${id}-edit`" class="font-semibold">書き出すJPEGの情報</h2>
+      <h2 :id="`${id}-edit`" class="font-semibold">書き出す画像の情報</h2>
       <label class="block text-sm">
         <span class="text-dim">撮影日時</span>
         <input v-model="meta.takenAt" type="datetime-local" step="1" class="field" :disabled="disabled || !options.include">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { jpegName } from '../app/utils/batch'
+import { exportName } from '../app/utils/exportFormat'
 import { defaultSettings } from '../app/utils/develop'
 import { applyPreset, makePreset, normalizePreset, normalizeState, photoKey } from '../app/utils/library'
 import { STORES, loadAll, loadItem, saveItem } from '../app/utils/storage'
@@ -55,9 +55,10 @@ describe('プリセット', () => {
 })
 
 describe('書き出しと保存先', () => {
-  it('RAWの拡張子をjpgにする', () => {
-    expect(jpegName('IMGP0001.PEF')).toBe('IMGP0001.jpg')
-    expect(jpegName('a.b.dng')).toBe('a.b.jpg')
+  it('RAWの拡張子を、書き出す形式の拡張子にする', () => {
+    expect(exportName('IMGP0001.PEF', 'jpeg')).toBe('IMGP0001.jpg')
+    expect(exportName('a.b.dng', 'jpeg')).toBe('a.b.jpg')
+    expect(exportName('IMGP0001.PEF', 'webp')).toBe('IMGP0001.webp')
   })
 
   it('IndexedDBがない環境では、保存せずに動く', async () => {

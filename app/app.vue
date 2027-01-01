@@ -3,6 +3,10 @@ import type { SettingKey } from '~/utils/adjustments'
 import type { ViewMode } from '~/components/PhotoStage.vue'
 
 import { ANGLE_LIMIT, defaultGeometry, fitAspect, geometrySize, rotateCrop, straightenedSize } from '~/utils/geometry'
+import {
+  CUSTOM_MAX, CUSTOM_MIN, FORMATS, LONG_EDGE_CHOICES, WEBP_MAX_EDGE,
+  canEncode, limitLongEdge, resolveLongEdge, type ExportFormat, type ExportOptions, type LongEdgeChoice,
+} from '~/utils/exportFormat'
 
 const stage = useTemplateRef<{
   canvas: HTMLCanvasElement | null
@@ -37,8 +41,21 @@ const applyChosenPreset = () => {
   if (preset) library.applyPreset(preset)
 }
 
-const longEdge = ref(4096)
+const longEdgeChoice = ref<LongEdgeChoice>('4096')
+const customLongEdge = ref(3000)
 const quality = ref(90)
+const format = ref<ExportFormat>('jpeg')
+/** WebPを作れないブラウザ(Safari、iPhone・iPadのブラウザ)では選べなくする */
+const webpSupported = ref(true)
+onMounted(async () => {
+  webpSupported.value = await canEncode('webp')
+  if (!webpSupported.value && format.value === 'webp') format.value = 'jpeg'
+})
+/** 自由入力が範囲外なら null。書き出せなくする */
+const longEdge = computed(() => resolveLongEdge(longEdgeChoice.value, customLongEdge.value))
+const exportOptions = computed<ExportOptions | null>(() =>
+  longEdge.value === null ? null : { longEdge: longEdge.value, quality: quality.value / 100, format: format.value })
+const exportLabel = computed(() => `${FORMATS[format.value].label}を書き出す`)
 const dragging = ref(false)
 const view = ref<ViewMode>('single')
 const tab = ref<'adjust' | 'crop' | 'info'>('adjust')
@@ -116,11 +133,23 @@ const detailGroups = computed(() => ([
 const curveChanged = computed(() => changes.value.filter(c => adjustmentOf(c.key).group === 'curve').length)
 const revert = (key: SettingKey) => apply({ ...settings, [key]: initial.value[key] })
 
+/** 切り抜いたあとの大きさ */
+const croppedSize = computed(() =>
+  photo.value ? geometrySize(photo.value.image.width, photo.value.image.height, geometry) : null)
 const outputSize = computed(() => {
-  if (!photo.value) return ''
-  const cropped = geometrySize(photo.value.image.width, photo.value.image.height, geometry)
-  const { width, height } = fitSize(cropped.width, cropped.height, longEdge.value)
+  if (!croppedSize.value || longEdge.value === null) return ''
+  const { width, height } = fitSize(croppedSize.value.width, croppedSize.value.height, limitLongEdge(longEdge.value, format.value))
   return `${width}×${height}`
+})
+/** 長辺の指定について、知らせておくこと */
+const longEdgeNote = computed(() => {
+  if (longEdge.value === null) return `${CUSTOM_MIN}〜${CUSTOM_MAX}の整数を入れてください`
+  const source = croppedSize.value && Math.max(croppedSize.value.width, croppedSize.value.height)
+  if (format.value === 'webp' && longEdge.value > WEBP_MAX_EDGE && (!source || source > WEBP_MAX_EDGE)) {
+    return `WebPは長辺${WEBP_MAX_EDGE}pxまでなので、そこまで縮めます`
+  }
+  if (longEdgeChoice.value === 'custom' && source && longEdge.value > source) return '元より大きくはしません（元のまま書き出します）'
+  return ''
 })
 
 const onPick = (event: Event) => {
@@ -299,7 +328,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="status !== 'idle' && photo || preparing || batch.running" class="absolute inset-x-0 top-4 flex justify-center" role="status">
             <span class="rounded-full bg-black/70 px-4 py-1.5 text-sm">
-              {{ batch.running ? `まとめて書き出しています… ${batch.done}/${batch.total}` : preparing || (status === 'loading' ? 'RAWを現像しています…' : 'JPEGを書き出しています…') }}
+              {{ batch.running ? `まとめて書き出しています… ${batch.done}/${batch.total}` : preparing || (status === 'loading' ? 'RAWを現像しています…' : '書き出しています…') }}
             </span>
           </div>
         </div>
@@ -529,7 +558,7 @@ onBeforeUnmount(() => {
                 縦横を入れ替える
               </label>
               <p class="text-xs text-dim">写真の上の枠をドラッグして範囲を決めます。タブを移ると、切り抜いた結果が表示されます。</p>
-              <p class="text-xs text-dim tabular-nums">書き出しの大きさ: {{ outputSize }}</p>
+              <p class="text-xs text-dim tabular-nums">書き出しの大きさ: {{ outputSize || '—' }}</p>
             </section>
             <button
               type="button"
@@ -548,17 +577,16 @@ onBeforeUnmount(() => {
           <p v-else class="text-sm text-dim">写真を開くと、撮影情報を確認・編集できます。</p>
         </div>
 
-        <form class="border-t border-line p-5" @submit.prevent="save({ longEdge, quality: quality / 100 })">
-          <div class="flex gap-3 text-sm">
-            <label class="flex-1">
-              <span class="text-dim">長辺</span>
-              <select v-model.number="longEdge" class="mt-1 block w-full rounded-md border border-line bg-stage px-2 py-1.5">
-                <option :value="100000">元のサイズ</option>
-                <option :value="4096">4096px</option>
-                <option :value="2048">2048px</option>
+        <form class="border-t border-line p-5" @submit.prevent="exportOptions && save(exportOptions)">
+          <div class="grid grid-cols-2 gap-3 text-sm">
+            <label>
+              <span class="text-dim">形式</span>
+              <select v-model="format" data-testid="format" class="mt-1 block w-full rounded-md border border-line bg-stage px-2 py-1.5">
+                <option value="jpeg">JPEG</option>
+                <option value="webp" :disabled="!webpSupported">{{ webpSupported ? 'WebP' : 'WebP（このブラウザは未対応）' }}</option>
               </select>
             </label>
-            <label class="flex-1">
+            <label>
               <span class="text-dim">画質</span>
               <select v-model.number="quality" class="mt-1 block w-full rounded-md border border-line bg-stage px-2 py-1.5">
                 <option :value="95">高い（95）</option>
@@ -566,23 +594,49 @@ onBeforeUnmount(() => {
                 <option :value="80">軽い（80）</option>
               </select>
             </label>
+            <label :class="longEdgeChoice === 'custom' ? '' : 'col-span-2'">
+              <span class="text-dim">長辺</span>
+              <select v-model="longEdgeChoice" class="mt-1 block w-full rounded-md border border-line bg-stage px-2 py-1.5">
+                <option v-for="choice in LONG_EDGE_CHOICES" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
+              </select>
+            </label>
+            <label v-if="longEdgeChoice === 'custom'">
+              <span class="text-dim">長辺（px）</span>
+              <input
+                v-model.number="customLongEdge"
+                type="number"
+                inputmode="numeric"
+                :min="CUSTOM_MIN"
+                :max="CUSTOM_MAX"
+                step="1"
+                class="mt-1 block w-full rounded-md border border-line bg-stage px-2 py-1.5 tabular-nums"
+                :aria-invalid="longEdge === null"
+              >
+            </label>
           </div>
-          <p v-if="photo" class="mt-2 text-xs text-dim tabular-nums">
-            {{ outputSize }}・{{ metaOptions.include ? (metaOptions.includeGps && meta.gps ? '撮影情報と位置情報を残す' : '撮影情報を残す') : 'メタ情報なし' }}
+          <p v-if="!webpSupported" class="mt-2 text-xs text-dim">
+            このブラウザはWebPを作れないため、JPEGだけを選べます。WebPはChrome・Edge・Firefoxで書き出せます。
           </p>
-          <button type="submit" data-testid="export" class="mt-3 w-full rounded-md bg-accent py-2.5 font-semibold text-black disabled:opacity-40" :disabled="disabled">
-            {{ status === 'exporting' ? '書き出しています…' : 'JPEGを書き出す' }}
+          <p v-if="longEdgeNote" class="mt-2 text-xs" :class="longEdge === null ? 'text-accent' : 'text-dim'" :role="longEdge === null ? 'alert' : undefined">
+            {{ longEdgeNote }}
+          </p>
+          <p v-if="photo && outputSize" class="mt-2 text-xs text-dim tabular-nums">
+            {{ outputSize }}・{{ FORMATS[format].label }}・{{ metaOptions.include ? (metaOptions.includeGps && meta.gps ? '撮影情報と位置情報を残す' : '撮影情報を残す') : 'メタ情報なし' }}
+          </p>
+          <button type="submit" data-testid="export" class="mt-3 w-full rounded-md bg-accent py-2.5 font-semibold text-black disabled:opacity-40" :disabled="disabled || !exportOptions">
+            {{ status === 'exporting' ? '書き出しています…' : exportLabel }}
           </button>
           <template v-if="entries.length > 1">
             <button
               type="button"
               data-testid="export-all"
               class="mt-2 w-full rounded-md border border-accent py-2 text-sm font-semibold text-accent hover:bg-accent hover:text-black disabled:opacity-40"
-              :disabled="disabled"
-              @click="library.exportAll({ longEdge, quality: quality / 100 })"
+              :disabled="disabled || !exportOptions"
+              @click="exportOptions && library.exportAll(exportOptions)"
             >
-              {{ batch.running ? `書き出しています… ${batch.done}/${batch.total}` : `すべて書き出す（${entries.length}枚）` }}
+              {{ batch.running ? `書き出しています… ${batch.done}/${batch.total}` : `すべて${FORMATS[format].label}で書き出す（${entries.length}枚）` }}
             </button>
+            <p class="mt-1 text-xs text-dim">一括書き出しも、上の形式・長辺・画質で書き出します。</p>
             <p v-if="batch.failed.length && !batch.running" class="mt-2 text-xs text-accent" role="alert">
               書き出せなかった写真: {{ batch.failed.join('、') }}
             </p>
