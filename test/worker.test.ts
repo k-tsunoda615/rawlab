@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type Anthropic from '@anthropic-ai/sdk'
 import { defaultSettings } from '../app/utils/develop'
-import { issuerOf, verifyAccessJwt } from '../worker/access'
+import { AskLimiter, clientKey, jstDay, readLimits, takeOne, type LimitStorage } from '../worker/limit'
 import { AskError, askClaude, parseAskRequest, userMessage } from '../worker/ask'
 import worker, { type Env } from '../worker/index'
 
@@ -60,25 +60,52 @@ describe('Workerの入口', () => {
   const post = (url = 'https://rawlab.example.workers.dev/api/ask') =>
     new Request(url, { method: 'POST', body: JSON.stringify(body()), headers: { 'Content-Type': 'application/json' } })
 
-  it('Accessの設定がなければ、キーがあってもAPIを使わせない', async () => {
-    const env: Env = { ASSETS: assets, ANTHROPIC_API_KEY: 'sk-test' }
-    const response = await worker.fetch(post(), env)
+  const memoryStorage = (): LimitStorage & { data: Map<string, unknown> } => {
+    const data = new Map<string, unknown>()
+    return {
+      data,
+      get: async <T>(key: string) => data.get(key) as T | undefined,
+      put: async <T>(key: string, value: T) => { data.set(key, value) },
+      deleteAll: async () => { data.clear() },
+    }
+  }
+  const limiterNamespace = (storage = memoryStorage()) => {
+    const object = new AskLimiter({ storage })
+    return {
+      idFromName: () => ({}),
+      get: () => ({ fetch: (url: string, init: RequestInit) => object.fetch(new Request(url, init)) }),
+    } as unknown as DurableObjectNamespace
+  }
+
+  it('キーがなければClaudeを使わない', async () => {
+    const response = await worker.fetch(post(), { ASSETS: assets, ASK_LIMITER: limiterNamespace() })
     expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ error: '言葉での調整のAPIが設定されていません' })
   })
 
-  it('Accessのトークンがなければ断る', async () => {
-    const env: Env = { ASSETS: assets, ANTHROPIC_API_KEY: 'sk-test', ACCESS_TEAM_DOMAIN: 'myteam', ACCESS_AUD: 'aud' }
+  it('回数を数える仕組みがない、または全体の上限が0なら、キーがあってもClaudeを使わない', async () => {
+    expect((await worker.fetch(post(), { ASSETS: assets, ANTHROPIC_API_KEY: 'sk-test' })).status).toBe(503)
+    const off: Env = { ASSETS: assets, ANTHROPIC_API_KEY: 'sk-test', ASK_LIMITER: limiterNamespace(), ASK_LIMIT_TOTAL_PER_DAY: '0' }
+    expect((await worker.fetch(post(), off)).status).toBe(503)
+  })
+
+  it('ほかのサイトのページからは使わせない', async () => {
+    const request = new Request('https://genzo.uniorigo.com/api/ask', {
+      method: 'POST', body: JSON.stringify(body()), headers: { 'Content-Type': 'application/json', 'Origin': 'https://evil.example' },
+    })
+    const env: Env = { ASSETS: assets, ANTHROPIC_API_KEY: 'sk-test', ASK_LIMITER: limiterNamespace() }
+    expect((await worker.fetch(request, env)).status).toBe(403)
+  })
+
+  it('上限に達したらClaudeに聞かずに断り、読めない内容では回数を減らさない', async () => {
+    const storage = memoryStorage()
+    const env: Env = { ASSETS: assets, ANTHROPIC_API_KEY: 'sk-test', ASK_LIMITER: limiterNamespace(storage), ASK_LIMIT_PER_DAY: '0' }
     const response = await worker.fetch(post(), env)
-    expect(response.status).toBe(401)
-  })
-
-  it('ローカル用の省略は localhost でだけ効く', async () => {
-    const env: Env = { ASSETS: assets, ASK_ALLOW_UNAUTHENTICATED: 'true' }
-    expect((await worker.fetch(post(), env)).status).toBe(503)
-    // localhost ではAccessを省き、キーがないことで止まる
-    const local = await worker.fetch(post('http://localhost:8787/api/ask'), env)
-    expect(local.status).toBe(503)
-    expect(await local.json()).toEqual({ error: '言葉での調整のAPIが設定されていません' })
+    expect(response.status).toBe(429)
+    expect(await response.json()).toEqual({ error: '今日Claudeに聞ける回数を使い切りました' })
+    const broken = new Request('https://rawlab.example.workers.dev/api/ask', { method: 'POST', body: '{' })
+    expect((await worker.fetch(broken, { ...env, ASK_LIMIT_PER_DAY: '5' })).status).toBe(400)
+    expect(storage.data.get('total')).toBeUndefined()
   })
 
   it('/api 以外は静的アセットを返す', async () => {
@@ -87,46 +114,49 @@ describe('Workerの入口', () => {
   })
 })
 
-describe('Cloudflare AccessのJWT', () => {
-  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
-
-  const setup = async () => {
-    const pair = await crypto.subtle.generateKey(
-      { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
-      true, ['sign', 'verify'],
-    )
-    const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' }
-    const sign = async (payload: Record<string, unknown>, kid = 'k1') => {
-      const head = `${encode({ alg: 'RS256', kid })}.${encode(payload)}`
-      const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(head))
-      return `${head}.${Buffer.from(signature).toString('base64url')}`
+describe('回数制限', () => {
+  const storage = (): LimitStorage => {
+    const data = new Map<string, unknown>()
+    return {
+      get: async <T>(key: string) => data.get(key) as T | undefined,
+      put: async <T>(key: string, value: T) => { data.set(key, value) },
+      deleteAll: async () => { data.clear() },
     }
-    return { sign, fetchKeys: async () => [jwk] }
   }
+  const limits = { perMinute: 2, perDay: 3, totalPerDay: 4 }
+  const t0 = Date.UTC(2027, 0, 1, 3, 0, 0)
 
-  const now = 1_800_000_000_000
-  const valid = { iss: 'https://myteam.cloudflareaccess.com', aud: ['aud-1'], exp: now / 1000 + 600, email: 'me@example.com' }
-
-  it('正しい署名・発行元・AUD・期限なら通す', async () => {
-    const { sign, fetchKeys } = await setup()
-    expect(await verifyAccessJwt(await sign(valid), { teamDomain: 'myteam', audience: 'aud-1', now, fetchKeys })).toBe(true)
+  it('1人あたり1分・1日、全体の1日の順に上限を見る', async () => {
+    const s = storage()
+    expect(await takeOne(s, 'a', limits, t0)).toEqual({ ok: true })
+    expect(await takeOne(s, 'a', limits, t0 + 1000)).toEqual({ ok: true })
+    expect(await takeOne(s, 'a', limits, t0 + 2000)).toEqual({ ok: false, reason: 'minute' })
+    expect(await takeOne(s, 'a', limits, t0 + 61_000)).toEqual({ ok: true })
+    expect(await takeOne(s, 'a', limits, t0 + 122_000)).toEqual({ ok: false, reason: 'day' })
+    expect(await takeOne(s, 'b', limits, t0 + 122_000)).toEqual({ ok: true })
+    expect(await takeOne(s, 'c', limits, t0 + 122_000)).toEqual({ ok: false, reason: 'total' })
   })
 
-  it('AUD・発行元・期限・署名のどれかが違えば断る', async () => {
-    const { sign, fetchKeys } = await setup()
-    const options = { teamDomain: 'myteam', audience: 'aud-1', now, fetchKeys }
-    expect(await verifyAccessJwt(await sign({ ...valid, aud: ['other'] }), options)).toBe(false)
-    expect(await verifyAccessJwt(await sign({ ...valid, iss: 'https://evil.cloudflareaccess.com' }), options)).toBe(false)
-    expect(await verifyAccessJwt(await sign({ ...valid, exp: now / 1000 - 1 }), options)).toBe(false)
-    expect(await verifyAccessJwt(await sign(valid, 'unknown'), options)).toBe(false)
-    const token = await sign(valid)
-    const tampered = `${token.split('.')[0]}.${encode({ ...valid, aud: ['aud-1', 'x'] })}.${token.split('.')[2]}`
-    expect(await verifyAccessJwt(tampered, options)).toBe(false)
-    expect(await verifyAccessJwt('not-a-jwt', options)).toBe(false)
+  it('日本時間で日付が変わると数え直す', async () => {
+    const s = storage()
+    const full = { perMinute: 9, perDay: 1, totalPerDay: 9 }
+    const beforeMidnight = Date.UTC(2027, 0, 1, 14, 59, 0) // 日本時間 23:59
+    expect(await takeOne(s, 'a', full, beforeMidnight)).toEqual({ ok: true })
+    expect(await takeOne(s, 'a', full, beforeMidnight + 30_000)).toEqual({ ok: false, reason: 'day' })
+    expect(await takeOne(s, 'a', full, beforeMidnight + 60_000)).toEqual({ ok: true })
+    expect(jstDay(beforeMidnight + 60_000)).toBe('2027-01-02')
   })
 
-  it('チーム名はどちらの書き方でも同じ発行元になる', () => {
-    expect(issuerOf('myteam')).toBe('https://myteam.cloudflareaccess.com')
-    expect(issuerOf('https://myteam.cloudflareaccess.com/')).toBe('https://myteam.cloudflareaccess.com')
+  it('上限の設定は数でなければ既定値にする', () => {
+    expect(readLimits({})).toEqual({ perMinute: 5, perDay: 30, totalPerDay: 500 })
+    expect(readLimits({ ASK_LIMIT_PER_DAY: '10', ASK_LIMIT_PER_MINUTE: 'x', ASK_LIMIT_TOTAL_PER_DAY: '0' }))
+      .toEqual({ perMinute: 5, perDay: 10, totalPerDay: 0 })
+  })
+
+  it('IPはそのまま残さず、日ごとに変わる識別子にする', async () => {
+    const a = await clientKey('203.0.113.5', '2027-01-01')
+    expect(a).not.toContain('203')
+    expect(a).toHaveLength(24)
+    expect(await clientKey('203.0.113.5', '2027-01-02')).not.toBe(a)
   })
 })
