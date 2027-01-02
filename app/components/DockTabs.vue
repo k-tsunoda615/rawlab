@@ -20,7 +20,7 @@ const ICONS: Record<'adjust' | 'crop' | 'info' | 'export', string> = {
 </script>
 
 <template>
-  <nav class="dock" aria-label="調整と書き出し">
+  <nav class="dock" :class="current && 'dock-over-sheet'" aria-label="調整と書き出し">
     <button
       v-for="t in tabs"
       :key="t.value"
@@ -56,14 +56,20 @@ const ICONS: Record<'adjust' | 'crop' | 'info' | 'export', string> = {
 }
 /*
   すりガラス。後ろの写真は色を抜いて暗くする。色が透けると、写真の色を判断しにくくなるため。
-  濃さは、文字のコントラストが4.5:1を下回らないところに決めた。写真の上では、後ろが真っ白でも白い文字が約8:1。
-  選択中の黄色い文字の後ろに来るのはシートの中身だけで、いちばん明るい黄色のボタンの上でも4.5:1を超える
+  濃さは、文字のコントラストが4.5:1を下回らない範囲で、できるだけ透けるところに決めた。
+  - 写真の上: 後ろが真っ白でも、白い文字が5:1を超える
+  - シートの上: 選択中の黄色い文字が乗るので少し濃くする。黄色いボタンの上でも4.5:1を保つ
 */
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   .dock {
-    background: rgb(28 28 28 / 0.66);
-    -webkit-backdrop-filter: blur(16px) grayscale(1) brightness(0.55);
-    backdrop-filter: blur(16px) grayscale(1) brightness(0.55);
+    background: rgb(60 60 60 / 0.45);
+    -webkit-backdrop-filter: blur(12px) grayscale(1) brightness(0.5);
+    backdrop-filter: blur(12px) grayscale(1) brightness(0.5);
+  }
+  .dock-over-sheet {
+    background: rgb(44 44 44 / 0.6);
+    -webkit-backdrop-filter: blur(12px) grayscale(1) brightness(0.4);
+    backdrop-filter: blur(12px) grayscale(1) brightness(0.4);
   }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
@@ -99,7 +105,7 @@ const ICONS: Record<'adjust' | 'crop' | 'info' | 'export', string> = {
   stroke-linejoin: round;
 }
 .dock-button[aria-expanded="true"] {
-  background: rgb(255 255 255 / 0.08);
+  background: rgb(255 255 255 / 0.07);
   color: var(--color-accent);
   font-weight: 600;
 }

@@ -91,4 +91,15 @@ const id = useId()
   color-scheme: dark;
 }
 .field:disabled { opacity: 0.5; }
+/*
+  iPhone・iPadのSafariは、日時の入力欄の幅を独自に決め直し(content-box と最小幅)、余白と枠の分だけ欄からはみ出させる。
+  標準の見た目を外すと、ほかの入力欄と同じ幅の決め方に戻る。押すと出る日時の選択はそのまま使える
+*/
+.field[type="datetime-local"] {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  min-width: 0;
+  text-align: left;
+}
 </style>
