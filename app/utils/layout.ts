@@ -10,3 +10,6 @@ export const snapSheet = (ratio: number): SheetSize | 'closed' => {
   if (ratio < SHEET_SIZES.half * 0.65) return 'closed'
   return ratio < (SHEET_SIZES.half + SHEET_SIZES.tall) / 2 ? 'half' : 'tall'
 }
+
+/** 写真を置く上端。下に浮かせたボタンの分(clear)を避けて中央に置く。避けきれない高さの写真は上に詰め、かぶる所をいちばん少なくする */
+export const centerAbove = (height: number, content: number, clear: number) => Math.max(0, (height - clear - content) / 2)

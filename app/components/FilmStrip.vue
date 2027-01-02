@@ -10,7 +10,7 @@ const emit = defineEmits<{ select: [id: string], remove: [id: string] }>()
 </script>
 
 <template>
-  <nav class="shrink-0 border-t border-line bg-panel px-3 py-2" aria-label="開いている写真">
+  <nav class="shrink-0 border-t border-line bg-panel px-3 pt-2 pb-[calc(0.5rem+var(--dock-space))]" aria-label="開いている写真">
     <ul class="flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
       <li v-for="entry in entries" :key="entry.id" class="group relative w-28 shrink-0">
         <button

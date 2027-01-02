@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { NormalizedRect } from '~/utils/geometry'
+import { centerAbove } from '~/utils/layout'
 
 export type ViewMode = 'single' | 'split' | 'side'
 
@@ -31,12 +32,19 @@ const before = useTemplateRef<HTMLCanvasElement>('before')
 const zoom = useTemplateRef<HTMLCanvasElement>('zoom')
 
 const box = ref({ width: 0, height: 0 })
+/** 下に浮かせたボタンがかぶる高さ。CSSの --stage-clear を、高さだけの要素で画素に直して読む */
+const clearance = useTemplateRef<HTMLDivElement>('clearance')
+const clear = ref(0)
 let observer: ResizeObserver | null = null
 onMounted(() => {
-  observer = new ResizeObserver(([entry]) => {
-    if (entry) box.value = { width: entry.contentRect.width, height: entry.contentRect.height }
+  observer = new ResizeObserver((entries) => {
+    for (const { target, contentRect } of entries) {
+      if (target === clearance.value) clear.value = contentRect.height
+      else box.value = { width: contentRect.width, height: contentRect.height }
+    }
   })
   if (stage.value) observer.observe(stage.value)
+  if (clearance.value) observer.observe(clearance.value)
 })
 onBeforeUnmount(() => observer?.disconnect())
 defineExpose({ canvas, before, zoom, box })
@@ -62,7 +70,7 @@ const layout = computed(() => {
     const totalW = horizontal ? one.width * 2 + GAP : one.width
     const totalH = horizontal ? one.height : one.height * 2 + GAP
     const left = (width - totalW) / 2
-    const top = (height - totalH) / 2
+    const top = centerAbove(height, totalH, clear.value)
     return {
       before: { left, top, ...one },
       after: horizontal ? { left: left + one.width + GAP, top, ...one } : { left, top: top + one.height + GAP, ...one },
@@ -70,7 +78,7 @@ const layout = computed(() => {
     }
   }
   const one = fit(width, height)
-  const place = { left: (width - one.width) / 2, top: (height - one.height) / 2, ...one }
+  const place = { left: (width - one.width) / 2, top: centerAbove(height, one.height, clear.value), ...one }
   return { before: place, after: place, horizontal: true }
 })
 
@@ -140,6 +148,7 @@ const zoomStyle = computed(() => {
 
 <template>
   <div ref="stage" class="relative h-full w-full select-none">
+    <div ref="clearance" class="invisible absolute bottom-0 h-(--stage-clear) w-px" aria-hidden="true" />
     <canvas
       v-show="size && !zoomed"
       ref="canvas"

@@ -75,6 +75,8 @@ const panel = computed<Tab | null>(() => {
   if (!compact.value) return tab.value === 'export' ? 'adjust' : tab.value
   return sheetShown.value ? tab.value : null
 })
+/** 下に浮かせたボタンが、写真の表示にかぶるか。シートか写真の一覧が出ていれば、かぶるのはそちら */
+const dockOverStage = computed(() => compact.value && entries.value.length === 1 && !sheetShown.value)
 /** 下のボタン。開いている欄をもう一度押すと閉じる */
 const pressTab = (value: Tab) => {
   if (panel.value === value) return sheet.close()
@@ -319,7 +321,11 @@ onBeforeUnmount(() => {
     <div class="flex min-h-0 flex-1 flex-col land:flex-row land:pb-[env(safe-area-inset-bottom)] wide:flex-row wide:pb-[env(safe-area-inset-bottom)]">
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-stage" :class="dragging && 'ring-2 ring-inset ring-accent'">
         <!-- 切り抜きの枠は端から離す。端に近いと、Safariの「戻る」の操作とぶつかる -->
-        <div class="relative min-h-0 flex-1 overflow-hidden wide:p-6" :class="panel === 'crop' ? 'p-5' : 'p-2'">
+        <div
+          class="relative min-h-0 flex-1 overflow-hidden wide:p-6"
+          :class="panel === 'crop' ? 'p-5' : 'p-2'"
+          :style="{ '--stage-clear': dockOverStage ? 'var(--dock-space)' : '0px' }"
+        >
           <PhotoStage
             ref="stage"
             v-model:crop="geometry.crop"
@@ -334,7 +340,7 @@ onBeforeUnmount(() => {
             @zoom-at="toggleZoom"
             @pan="panZoom"
           />
-          <div v-if="!photo" class="absolute inset-0 grid place-items-center overflow-y-auto p-6 land:py-2">
+          <div v-if="!photo" class="absolute inset-0 grid place-items-center overflow-y-auto p-6 pb-[calc(1.5rem+var(--stage-clear))] land:py-2">
             <div v-if="busy" role="status" class="flex flex-col items-center gap-3">
               <span class="size-8 animate-spin rounded-full border-2 border-line border-t-accent" aria-hidden="true" />
               RAWを現像しています…
@@ -374,7 +380,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <!-- 写真の上に重ね、ほかの欄を押し下げない -->
-          <div v-if="error" role="alert" class="absolute inset-x-3 bottom-3 z-20 mx-auto flex max-w-xl items-start rounded-md bg-[#5a2a24] text-sm shadow-lg">
+          <div v-if="error" role="alert" class="absolute inset-x-3 bottom-[calc(0.75rem+var(--stage-clear))] z-20 mx-auto flex max-w-xl items-start rounded-md bg-[#5a2a24] text-sm shadow-lg">
             <p class="min-w-0 flex-1 py-3 pl-4 break-words">{{ error }}</p>
             <button type="button" class="grid size-11 shrink-0 place-items-center text-lg text-ink" aria-label="エラーを閉じる" @click="error = ''">×</button>
           </div>
@@ -392,7 +398,8 @@ onBeforeUnmount(() => {
 
       <aside
         v-show="!compact || sheetShown"
-        class="panel flex h-(--sheet) shrink-0 flex-col border-t border-line bg-panel land:h-auto land:w-76 land:border-t-0 land:border-l wide:h-auto wide:w-84 wide:border-t-0 wide:border-l"
+        id="panel"
+        class="panel flex h-[calc(var(--sheet)+var(--sheet-under))] shrink-0 flex-col border-t border-line bg-panel land:h-auto land:w-76 land:border-t-0 land:border-l wide:h-auto wide:w-84 wide:border-t-0 wide:border-l"
         :style="{ '--sheet': sheet.height.value }"
       >
         <button
@@ -420,7 +427,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div v-show="panel === 'adjust'" class="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-5 land:pt-4 wide:p-5" role="tabpanel">
+        <div v-show="panel === 'adjust'" class="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-[calc(1.25rem+var(--dock-space))] scroll-pb-(--dock-space) land:pt-4 wide:p-5" role="tabpanel">
           <p v-if="active?.restored" class="rounded-md bg-stage px-3 py-2 text-xs text-dim">
             前回この写真に加えた調整を戻しました。調整は端末内に自動で保存しています。
           </p>
@@ -583,7 +590,7 @@ onBeforeUnmount(() => {
           </section>
         </div>
 
-        <div v-show="panel === 'crop'" class="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-5 land:pt-4 wide:p-5" role="tabpanel">
+        <div v-show="panel === 'crop'" class="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-[calc(1.25rem+var(--dock-space))] scroll-pb-(--dock-space) land:pt-4 wide:p-5" role="tabpanel">
           <template v-if="photo">
             <section class="space-y-3" aria-labelledby="rotate">
               <h2 id="rotate" class="font-semibold">向き</h2>
@@ -630,14 +637,14 @@ onBeforeUnmount(() => {
           <p v-else class="text-sm text-dim">写真を開くと、回転・傾き補正・切り抜きができます。</p>
         </div>
 
-        <div v-show="panel === 'info'" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-5 land:pt-4 wide:p-5" role="tabpanel">
+        <div v-show="panel === 'info'" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-[calc(1.25rem+var(--dock-space))] scroll-pb-(--dock-space) land:pt-4 wide:p-5" role="tabpanel">
           <MetaPanel v-if="photo" :meta="meta" :options="metaOptions" :size="photo.image" :uncropped="photo.uncropped" :disabled="status !== 'idle'" />
           <p v-else class="text-sm text-dim">写真を開くと、撮影情報を確認・編集できます。</p>
         </div>
 
         <form
           v-show="!compact || panel === 'export'"
-          class="min-h-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-5 land:pt-4 wide:shrink-0 wide:border-t wide:border-line wide:p-5"
+          class="min-h-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-[calc(1.25rem+var(--dock-space))] scroll-pb-(--dock-space) land:pt-4 wide:shrink-0 wide:border-t wide:border-line wide:p-5"
           @submit.prevent="exportOptions && save(exportOptions)">
           <div class="grid grid-cols-[5fr_7fr_6fr] gap-2 text-sm land:grid-cols-2 wide:grid-cols-2 wide:gap-3">
             <label>
@@ -706,25 +713,14 @@ onBeforeUnmount(() => {
         </form>
       </aside>
 
-      <!-- スマホの切り替えボタン。縦向きは下、横向きは右に置く -->
-      <nav
+      <DockTabs
         v-if="compact && entries.length"
-        class="flex shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] text-sm land:w-18 land:flex-col land:border-t-0 land:border-l land:pb-0"
-        aria-label="調整と書き出し"
-      >
-        <button
-          v-for="t in compactTabs"
-          :key="t.value"
-          type="button"
-          class="min-h-13 flex-1 border-t-2 disabled:text-dim/50 land:border-t-0 land:border-l-2"
-          :class="panel === t.value ? 'border-accent text-ink' : 'border-transparent text-dim'"
-          :aria-expanded="panel === t.value"
-          :disabled="!photo && !busy"
-          @click="pressTab(t.value)"
-        >
-          {{ t.label }}
-        </button>
-      </nav>
+        :tabs="compactTabs"
+        :current="panel"
+        controls="panel"
+        :disabled="!photo && !busy"
+        @press="pressTab"
+      />
     </div>
   </div>
 </template>
