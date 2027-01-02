@@ -97,7 +97,8 @@ const handleStyle = (h: string) => ({
 </script>
 
 <template>
-  <div class="absolute inset-0 overflow-hidden" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
+  <!-- 枠の外の影と、端のつまみの外側を切り落とす。hidden だと、はみ出したつまみの分だけ中身が横にずれて動くので clip にする -->
+  <div class="absolute inset-0 overflow-clip" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
     <div
       class="crop absolute touch-none cursor-move outline-none"
       :style="box"
