@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { plainImageKind, shortenName } from '../app/utils/fileName'
-import { SHEET_SIZES, snapSheet } from '../app/utils/layout'
+import { SHEET_SIZES, centerAbove, snapSheet } from '../app/utils/layout'
 
 describe('ファイル名の表示', () => {
   it('短い名前はそのまま、長い名前は途中を省いて終わりを残す', () => {
@@ -26,5 +26,14 @@ describe('下のシート', () => {
     expect(snapSheet(0.5)).toBe('half')
     expect(snapSheet(0.6)).toBe('tall')
     expect(snapSheet(SHEET_SIZES.tall)).toBe('tall')
+  })
+})
+
+describe('写真の縦の位置', () => {
+  it('下のボタンを避けて中央に置き、入りきらなければ上に詰める', () => {
+    expect(centerAbove(600, 250, 0)).toBe(175)
+    expect(centerAbove(600, 250, 74)).toBe(138)
+    expect(centerAbove(600, 560, 74)).toBe(0)
+    expect(centerAbove(600, 600, 74)).toBe(0)
   })
 })

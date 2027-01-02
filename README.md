@@ -85,7 +85,8 @@ APIキーは Claude Console（platform.claude.com）の API Keys で作る。誰
 - `app/utils/histogram.ts` ヒストグラム
 - `app/composables/useDevelop.ts` 状態管理
 - `app/composables/useSheet.ts` スマホの下のシート（開閉と高さ）
-- `app/utils/layout.ts` 画面の形の境目とシートの高さ
+- `app/components/DockTabs.vue` スマホの切り替えボタン（縦向きは下に浮かせたカプセル）
+- `app/utils/layout.ts` 画面の形の境目、シートの高さ、写真の縦の位置
 - `app/components/PhotoStage.vue` プレビューと前後比較（分割・並べる）
 
 ## 操作

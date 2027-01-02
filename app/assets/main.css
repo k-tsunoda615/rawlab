@@ -23,6 +23,22 @@
   --color-down: #9bbbe3;
 }
 
+/*
+  スマホの縦向きで下に浮かせるボタン(DockTabs.vue)の置き場所。iPhoneのホームバーには重ねない
+  --dock-space: 下端からボタンの少し上まで。シートの中身や写真の一覧は、この分だけ下を空けてボタンに隠れないようにする
+  --sheet-under: シートの高さのうち、ボタンの後ろに入る分
+*/
+:root {
+  --dock-height: 3.5rem;
+  --dock-bottom: max(0.625rem, calc(env(safe-area-inset-bottom, 0px) - 0.75rem));
+  --dock-space: calc(var(--dock-height) + var(--dock-bottom) + 0.5rem);
+  --sheet-under: calc(3.25rem + env(safe-area-inset-bottom, 0px));
+}
+/* 横向きのスマホと広い画面では、下に浮かせない */
+@media ((orientation: landscape) and (height < 32rem)) or ((width >= 48rem) and (height >= 32rem)) {
+  :root { --dock-space: 0px; }
+}
+
 @layer base {
   html, body, #__nuxt { height: 100%; }
   /* 画面はちょうど1枚に収める。ページごとスクロール・伸縮させない */
